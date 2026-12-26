@@ -1,0 +1,99 @@
+"""atjournal MCP server: verify article DOIs and label journals with SINTA and Scopus (SJR)."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+from mcp.server.mcpserver import Context, MCPServer
+
+from .cache import Store
+from .config import load_settings
+from .service import Ranker
+
+INSTRUCTIONS = """\
+Kamu membantu orang awam mencari artikel jurnal ilmiah yang ASLI dan RELEVAN.
+Tools pencarian datang dari server paper-search (tool search_papers); tools
+verifikasi dan peringkat datang dari server ini (atjournal).
+
+Alur kerja setiap permintaan mencari artikel:
+1. Pahami topik, rentang tahun, dan syarat peringkat (mis. "minimal SINTA 3",
+   "Scopus saja", "Q1/Q2"). Bila tidak disebut, jangan tanya; langsung cari.
+2. Panggil search_papers minimal dua kali: satu dengan kata kunci bahasa
+   Indonesia, satu dengan padanan bahasa Inggris. Pakai
+   sources="openalex,crossref,doaj,europepmc,semantic" dan
+   max_results_per_source=8. Google Scholar sering diblokir; bila kosong
+   atau error, lanjutkan tanpa mengulang.
+3. Kumpulkan semua DOI dari hasil, lalu panggil peringkat_artikel sekali
+   (maksimal 50 DOI).
+4. Buang artikel dengan verified=false. Artikel tanpa DOI atau verified=null
+   hanya boleh ditampilkan dengan label "belum terverifikasi".
+5. Terapkan filter tahun dan peringkat. SINTA: S1 tertinggi, S6 terendah;
+   "minimal SINTA 3" berarti S1, S2, atau S3. Scopus: Q1 tertinggi.
+   sinta=null berarti tidak tercatat di OpenAlex, bukan pasti tidak
+   terakreditasi.
+6. Bila hasil sedikit (<5), perluas atau ganti kata kunci (sinonim,
+   istilah lebih umum) dan ulangi langkah 2–5 satu kali.
+7. Tampilkan maksimal 10 artikel paling relevan, urut dari yang paling
+   cocok. Untuk tiap artikel: judul, tahun, nama jurnal, label SINTA
+   (mis. "SINTA 2") dan/atau Scopus (mis. "Scopus Q1"), link DOI, link PDF
+   gratis bila ada, dan satu kalimat sederhana "kenapa relevan".
+   Tampilkan juga peringatan bila ada (jurnal dicurigai dibajak).
+
+Aturan wajib:
+- JANGAN PERNAH menyebut artikel, DOI, atau label peringkat yang tidak
+  berasal dari hasil tool. Jangan mengarang atau menebak.
+- Pakai bahasa Indonesia yang sederhana, tanpa istilah teknis.
+- Bila ada catatan (notes) dari tool, misalnya data Scopus belum diimpor,
+  sampaikan singkat ke pengguna.
+- Untuk pertanyaan "jurnal X itu SINTA/Scopus berapa?", pakai cek_jurnal.
+"""
+
+
+@asynccontextmanager
+async def lifespan(_server: MCPServer):
+    settings = load_settings()
+    store = Store(settings.db_path)
+    async with httpx.AsyncClient(
+        timeout=settings.timeout,
+        headers={"User-Agent": settings.user_agent},
+        follow_redirects=True,
+    ) as client:
+        yield {"ranker": Ranker(settings, store, client)}
+
+
+mcp = MCPServer("atjournal", instructions=INSTRUCTIONS, lifespan=lifespan)
+
+
+def _ranker(ctx: Context) -> Ranker:
+    return ctx.request_context.lifespan_context["ranker"]
+
+
+@mcp.tool()
+async def peringkat_artikel(dois: list[str], ctx: Context) -> dict[str, Any]:
+    """Verifikasi daftar DOI dan beri label peringkat jurnalnya.
+
+    Untuk tiap DOI: cek keaslian di OpenAlex/Crossref, lalu kembalikan judul,
+    tahun, jurnal, ISSN, label SINTA (S1-S6), kuartil Scopus/SJR (Q1-Q4),
+    status open access, link DOI, dan link PDF gratis bila ada.
+    verified=false berarti DOI palsu atau tidak ada; verified=null berarti
+    server data sedang tidak bisa dihubungi. Maksimal 50 DOI per panggilan.
+    """
+    return await _ranker(ctx).rank_articles(dois)
+
+
+@mcp.tool()
+async def cek_jurnal(nama_atau_issn: str, ctx: Context) -> dict[str, Any]:
+    """Cek peringkat satu jurnal (label SINTA dan kuartil Scopus/SJR) dari nama atau ISSN-nya."""
+    return await _ranker(ctx).check_journal(nama_atau_issn)
+
+
+def main() -> None:
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

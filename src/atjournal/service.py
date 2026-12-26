@@ -1,0 +1,202 @@
+"""Combine metadata lookups, SINTA labels and SJR quartiles into one result per DOI."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from . import metadata as md
+from .cache import Store
+from .config import Settings
+from .sjr import SjrIndex, normalize_issn
+
+THIRTY_DAYS = 30 * 24 * 3600
+MAX_DOIS = 50
+
+
+def _sinta_label(level: int | None) -> str | None:
+    return f"S{level}" if level else None
+
+
+def _sjr_fields(sjr: SjrIndex, issns: list[str], title: str | None) -> dict:
+    hit = sjr.lookup(issns) or (sjr.lookup_title(title) if title else None)
+    return {
+        "scopus_quartile": hit["quartile"] if hit else None,
+        "sjr_score": hit["sjr"] if hit else None,
+        "sjr_year": hit["year"] if hit else None,
+    }
+
+
+class Ranker:
+    def __init__(self, settings: Settings, store: Store, client: httpx.AsyncClient):
+        self.settings = settings
+        self.store = store
+        self.client = client
+        self.sjr = SjrIndex(store)
+
+    async def _source_for_issns(self, issns: list[str]) -> dict | None:
+        for issn in issns:
+            key = f"source:{issn}"
+            cached = self.store.get(key, THIRTY_DAYS)
+            if cached is not None:
+                return cached or None
+            source = await md.openalex_source_by_issn(self.client, self.settings, issn)
+            self.store.put(key, source or {})
+            if source:
+                return source
+        return None
+
+    def _notes(self) -> list[str]:
+        notes = []
+        if not self.sjr.loaded:
+            notes.append(
+                "Data kuartil Scopus (SJR) belum diimpor, jadi kolom scopus_quartile kosong. "
+                "Jalankan atjournal-import-sjr dengan file CSV dari scimagojr.com."
+            )
+        return notes
+
+    def _from_openalex(self, doi: str, work: dict) -> dict:
+        loc = work.get("primary_location") or {}
+        source = loc.get("source") or {}
+        issns = source.get("issn") or []
+        oa = work.get("open_access") or {}
+        result = {
+            "doi": doi,
+            "verified": True,
+            "verified_by": "OpenAlex",
+            "title": work.get("title"),
+            "year": work.get("publication_year"),
+            "journal": source.get("display_name"),
+            "issn": issns,
+            "sinta": _sinta_label(md.sinta_level(source.get("listed_in"))),
+            "is_open_access": bool(oa.get("is_oa")),
+            "link": f"https://doi.org/{doi}",
+            "free_pdf_or_page": oa.get("oa_url") or loc.get("pdf_url"),
+            "warning": "Jurnal ini dicurigai dibajak (hijacked journal)." if source.get("is_suspected_hijacked") else None,
+        }
+        result.update(_sjr_fields(self.sjr, issns, source.get("display_name")))
+        return result
+
+    async def _from_crossref(self, doi: str) -> dict:
+        work = await md.crossref_work(self.client, self.settings, doi)
+        if work is None:
+            return {
+                "doi": doi,
+                "verified": False,
+                "reason": "DOI tidak ditemukan di OpenAlex maupun Crossref. Jangan tampilkan artikel ini.",
+            }
+        issns = work.get("ISSN") or []
+        journal = (work.get("container-title") or [None])[0]
+        source = await self._source_for_issns(issns)
+        year = None
+        for field in ("published", "issued", "published-print", "published-online"):
+            parts = (work.get(field) or {}).get("date-parts") or [[None]]
+            if parts[0] and parts[0][0]:
+                year = parts[0][0]
+                break
+        result = {
+            "doi": doi,
+            "verified": True,
+            "verified_by": "Crossref",
+            "title": (work.get("title") or [None])[0],
+            "year": year,
+            "journal": (source or {}).get("display_name") or journal,
+            "issn": issns,
+            "sinta": _sinta_label(md.sinta_level((source or {}).get("listed_in"))),
+            "is_open_access": None,
+            "link": f"https://doi.org/{doi}",
+            "free_pdf_or_page": None,
+            "warning": "Jurnal ini dicurigai dibajak (hijacked journal)." if (source or {}).get("is_suspected_hijacked") else None,
+        }
+        result.update(_sjr_fields(self.sjr, issns, journal))
+        return result
+
+    async def rank_articles(self, dois: list[str]) -> dict[str, Any]:
+        results: list[dict] = []
+        normalized: list[str] = []
+        for raw in dois[:MAX_DOIS]:
+            doi = md.normalize_doi(raw)
+            if doi is None:
+                results.append({"doi": raw, "verified": False, "reason": "Format DOI tidak valid."})
+            elif doi not in normalized:
+                normalized.append(doi)
+
+        pending = []
+        by_doi: dict[str, dict] = {}
+        for doi in normalized:
+            cached = self.store.get(f"work:{doi}", THIRTY_DAYS)
+            if cached is not None:
+                by_doi[doi] = cached
+            else:
+                pending.append(doi)
+
+        try:
+            works = await md.openalex_works(self.client, self.settings, pending) if pending else {}
+        except md.LookupFailed:
+            works = {}
+        for doi in pending:
+            try:
+                if doi in works:
+                    item = self._from_openalex(doi, works[doi])
+                else:
+                    item = await self._from_crossref(doi)
+            except md.LookupFailed as exc:
+                item = {
+                    "doi": doi,
+                    "verified": None,
+                    "reason": f"Server data sedang tidak bisa dihubungi ({exc}). Coba lagi nanti; jangan anggap palsu.",
+                }
+            if item.get("verified") is not None:
+                self.store.put(f"work:{doi}", item)
+            by_doi[doi] = item
+
+        for doi in normalized:
+            item = dict(by_doi[doi])
+            if item.get("verified"):
+                # SJR data may have been imported after the item was cached.
+                item.update(_sjr_fields(self.sjr, item.get("issn") or [], item.get("journal")))
+            results.append(item)
+
+        out: dict[str, Any] = {"results": results}
+        if len(dois) > MAX_DOIS:
+            out["notes_extra"] = f"Hanya {MAX_DOIS} DOI pertama yang diperiksa."
+        notes = self._notes()
+        notes.append(
+            "sinta=null berarti jurnal tidak tercatat sebagai SINTA di OpenAlex, bukan pasti tidak terakreditasi. "
+            "Untuk kepastian, cek sinta.kemdiktisaintek.go.id."
+        )
+        out["notes"] = notes
+        return out
+
+    async def check_journal(self, query: str) -> dict[str, Any]:
+        issn = normalize_issn(query)
+        if issn:
+            formatted = f"{issn[:4]}-{issn[4:]}"
+            source = await self._source_for_issns([formatted])
+            sources = [source] if source else []
+        else:
+            sources = await md.openalex_source_search(self.client, self.settings, query)
+        journals = []
+        for s in sources:
+            issns = s.get("issn") or []
+            item = {
+                "journal": s.get("display_name"),
+                "issn": issns,
+                "sinta": _sinta_label(md.sinta_level(s.get("listed_in"))),
+                "in_doaj": s.get("is_in_doaj"),
+                "warning": "Jurnal ini dicurigai dibajak (hijacked journal)." if s.get("is_suspected_hijacked") else None,
+            }
+            item.update(_sjr_fields(self.sjr, issns, s.get("display_name")))
+            journals.append(item)
+        if issn and not journals:
+            hit = self.sjr.lookup([issn])
+            if hit:
+                journals.append({"journal": None, "issn": [query], "sinta": None, **{
+                    "scopus_quartile": hit["quartile"], "sjr_score": hit["sjr"], "sjr_year": hit["year"]}})
+        out: dict[str, Any] = {"query": query, "journals": journals}
+        if not journals:
+            out["reason"] = "Jurnal tidak ditemukan. Coba nama lengkap atau ISSN."
+        out["notes"] = self._notes()
+        return out
+

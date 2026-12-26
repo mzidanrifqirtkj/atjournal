@@ -1,0 +1,111 @@
+"""HTTP lookups against OpenAlex and Crossref.
+
+Every function returns ``None`` for "this record does not exist" and raises
+``LookupFailed`` when the service could not be reached, so callers can tell a
+fake DOI apart from a network problem.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import httpx
+
+from .config import Settings
+
+OPENALEX = "https://api.openalex.org"
+CROSSREF = "https://api.crossref.org"
+WORK_FIELDS = "doi,title,publication_year,primary_location,open_access"
+SOURCE_FIELDS = "display_name,issn,issn_l,listed_in,is_suspected_hijacked,is_in_doaj"
+BATCH = 50
+
+
+class LookupFailed(Exception):
+    pass
+
+
+def normalize_doi(value: str) -> str | None:
+    value = (value or "").strip()
+    value = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:\s*)", "", value, flags=re.I)
+    value = value.strip().lower()
+    return value if re.match(r"^10\.\d{4,9}/\S+$", value) else None
+
+
+def sinta_level(listed_in: list[str] | None) -> int | None:
+    for tag in listed_in or []:
+        m = re.fullmatch(r"sinta-s([1-6])", tag)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _openalex_params(settings: Settings, **params: Any) -> dict:
+    if settings.openalex_api_key:
+        params["api_key"] = settings.openalex_api_key
+    if settings.contact_email:
+        params["mailto"] = settings.contact_email
+    return params
+
+
+async def _get(client: httpx.AsyncClient, url: str, params: dict | None = None) -> dict | None:
+    try:
+        resp = await client.get(url, params=params)
+    except httpx.HTTPError as exc:
+        raise LookupFailed(f"{url}: {exc.__class__.__name__}") from exc
+    if resp.status_code == 404:
+        return None
+    if resp.status_code != 200:
+        raise LookupFailed(f"{url}: HTTP {resp.status_code}")
+    return resp.json()
+
+
+async def openalex_works(
+    client: httpx.AsyncClient, settings: Settings, dois: list[str]
+) -> dict[str, dict]:
+    """Fetch works by DOI in batches. Returns {normalized_doi: work}."""
+    found: dict[str, dict] = {}
+    for start in range(0, len(dois), BATCH):
+        chunk = dois[start : start + BATCH]
+        data = await _get(
+            client,
+            f"{OPENALEX}/works",
+            _openalex_params(
+                settings,
+                filter="doi:" + "|".join(chunk),
+                select=WORK_FIELDS,
+                **{"per-page": BATCH},
+            ),
+        )
+        for work in (data or {}).get("results", []):
+            doi = normalize_doi(work.get("doi") or "")
+            if doi:
+                found[doi] = work
+    return found
+
+
+async def crossref_work(client: httpx.AsyncClient, settings: Settings, doi: str) -> dict | None:
+    params = {"mailto": settings.contact_email} if settings.contact_email else None
+    data = await _get(client, f"{CROSSREF}/works/{doi}", params)
+    return data.get("message") if data else None
+
+
+async def openalex_source_by_issn(
+    client: httpx.AsyncClient, settings: Settings, issn: str
+) -> dict | None:
+    return await _get(
+        client,
+        f"{OPENALEX}/sources/issn:{issn}",
+        _openalex_params(settings, select=SOURCE_FIELDS),
+    )
+
+
+async def openalex_source_search(
+    client: httpx.AsyncClient, settings: Settings, name: str, limit: int = 3
+) -> list[dict]:
+    data = await _get(
+        client,
+        f"{OPENALEX}/sources",
+        _openalex_params(settings, search=name, select=SOURCE_FIELDS, **{"per-page": limit}),
+    )
+    return (data or {}).get("results", [])
