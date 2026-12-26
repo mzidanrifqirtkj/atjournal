@@ -50,12 +50,13 @@ Catat hasil (lulus/gagal + catatan) di bawah ini untuk dibawa ke perbaikan.
 
 ### 2026-12-26: uji otomatis lewat `claude -p --mcp-config .mcp.json` (Claude Code, langganan Pro)
 
-Data SJR belum diimpor (unduhan scimagojr.com diblokir untuk akses otomatis), jadi label Scopus kosong di semua uji.
+Uji awal dijalankan sebelum data SJR diimpor, jadi label Scopus kosong; prompt 2 diulang setelah impor.
 
 | # | Prompt | Tools dipanggil | Hasil |
 |---|---|---|---|
 | 1 | stunting balita, 2020–2025, minimal SINTA 3 | search_papers ×2, peringkat_artikel (22 DOI) | **Lulus.** 10 artikel, semua SINTA 1–3, tahun sesuai, ada alasan relevan dan link PDF |
 | 2 | rice leaf disease, Scopus only | search_papers ×3, peringkat_artikel (29 DOI) | **Lulus sebagian.** 10 artikel asli dan relevan; Claude dengan jujur menyatakan status Scopus belum bisa dicek, tidak menebak. Ulangi setelah impor SJR |
+| 2 (ulang) | sama, setelah impor SJR 2025 (32.174 jurnal) | search_papers ×2, peringkat_artikel (14 DOI) | **Lulus.** 7 artikel, semua berlabel Scopus Q1 dari SJR 2025, relevan, semua DOI terverifikasi. Tanpa Bash: pengecilan hasil pencarian berhasil |
 | 3 | pembelajaran berdiferensiasi SD 2022–2025 | search_papers ×2, peringkat_artikel (25 DOI) | **Lulus.** 10 artikel SINTA 2–3, relevan, tahun sesuai |
 | 4 | Jurnal Gizi Indonesia SINTA berapa? | cek_jurnal | **Lulus.** SINTA 2, plus peringatan dua jurnal bernama mirip |
 | 5 | DOI 10.9999/palsu.123 asli? | peringkat_artikel | **Lulus.** Dinyatakan tidak ditemukan, tidak mengarang judul |
