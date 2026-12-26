@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "paper-search": {
+      "type": "stdio",
+      "command": "paper-search-mcp",
+      "args": []
+    },
+    "atjournal": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        ".",
+        "atjournal-mcp"
+      ]
+    }
+  }
+}
