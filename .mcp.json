@@ -12,7 +12,7 @@
     "atjournal": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "--directory", "/home/zee/me/projects/atjournal", "atjournal-mcp"],
+      "args": ["run", "--directory", ".", "atjournal-mcp"],
       "env": {
         "CONTACT_EMAIL": "${CONTACT_EMAIL:-}",
         "OPENALEX_API_KEY": "${OPENALEX_API_KEY:-}"
