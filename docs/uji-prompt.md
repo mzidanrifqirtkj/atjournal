@@ -9,7 +9,7 @@
    uv run atjournal-import-sjr ~/Downloads/scimagojr\ 2024.csv
    ```
    Ganti nama file sesuai yang terunduh. Tanpa langkah ini, label Scopus kosong dan Claude akan memberi tahu.
-2. Buka sesi Claude Code **baru** di folder proyek: `cd atjournal  # folder hasil clone && claude`.
+2. Buka sesi Claude Code **baru** di folder proyek: masuk ke folder hasil clone, lalu jalankan `claude`.
 3. Setujui dua server MCP proyek (`paper-search`, `atjournal`) saat diminta.
 4. Ketik `/mcp`: keduanya harus berstatus connected.
 
