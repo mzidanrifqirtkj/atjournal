@@ -7,6 +7,7 @@ fake DOI apart from a network problem.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 from urllib.parse import quote
@@ -18,6 +19,7 @@ from .config import Settings
 OPENALEX = "https://api.openalex.org"
 CROSSREF = "https://api.crossref.org"
 WORK_FIELDS = "doi,title,publication_year,primary_location,open_access"
+CITATION_FIELDS = "doi,title,publication_year,type,authorships,biblio,primary_location"
 SOURCE_FIELDS = "display_name,issn,issn_l,listed_in,is_suspected_hijacked,is_in_doaj"
 BATCH = 50
 
@@ -49,20 +51,38 @@ def _openalex_params(settings: Settings, **params: Any) -> dict:
     return params
 
 
-async def _get(client: httpx.AsyncClient, url: str, params: dict | None = None) -> dict | None:
+RETRY_STATUS = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 4
+MAX_WAIT = 10.0
+
+
+def _retry_delay(resp: httpx.Response, attempt: int) -> float:
+    header = resp.headers.get("Retry-After", "")
     try:
-        resp = await client.get(url, params=params)
-    except httpx.HTTPError as exc:
-        raise LookupFailed(f"{url}: {exc.__class__.__name__}") from exc
-    if resp.status_code == 404:
-        return None
-    if resp.status_code != 200:
+        return min(float(header), MAX_WAIT)
+    except ValueError:
+        return min(1.0 * 2**attempt, MAX_WAIT)
+
+
+async def _get(client: httpx.AsyncClient, url: str, params: dict | None = None) -> dict | None:
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            resp = await client.get(url, params=params)
+        except httpx.HTTPError as exc:
+            raise LookupFailed(f"{url}: {exc.__class__.__name__}") from exc
+        if resp.status_code == 404:
+            return None
+        if resp.status_code == 200:
+            return resp.json()
+        if resp.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
+            await asyncio.sleep(_retry_delay(resp, attempt))
+            continue
         raise LookupFailed(f"{url}: HTTP {resp.status_code}")
-    return resp.json()
+    raise AssertionError("unreachable")
 
 
 async def openalex_works(
-    client: httpx.AsyncClient, settings: Settings, dois: list[str]
+    client: httpx.AsyncClient, settings: Settings, dois: list[str], select: str = WORK_FIELDS
 ) -> dict[str, dict]:
     """Fetch works by DOI in batches. Returns {normalized_doi: work}."""
     found: dict[str, dict] = {}
@@ -76,7 +96,7 @@ async def openalex_works(
             _openalex_params(
                 settings,
                 filter="doi:" + "|".join(chunk),
-                select=WORK_FIELDS,
+                select=select,
                 **{"per-page": BATCH},
             ),
         )

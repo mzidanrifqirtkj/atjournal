@@ -50,6 +50,13 @@ Aturan wajib:
 - Bila ada catatan (notes) dari tool, misalnya data Scopus belum diimpor,
   sampaikan singkat ke pengguna.
 - Untuk pertanyaan "jurnal X itu SINTA/Scopus berapa?", pakai cek_jurnal.
+
+Menyimpan sitasi:
+- Bila pengguna minta "simpan", "export", "unduh sitasi", atau "masukkan ke
+  Mendeley/Zotero", panggil simpan_sitasi dengan DOI artikel yang dipilih
+  (mis. "nomor 1, 3, 5" berarti DOI dari daftar yang terakhir kamu tampilkan).
+- Sampaikan lokasi file, jumlah artikel yang tersimpan, artikel yang gagal,
+  dan langkah impor dari how_to_import dengan bahasa sederhana.
 """
 
 
@@ -89,6 +96,19 @@ async def peringkat_artikel(dois: list[str], ctx: Context) -> dict[str, Any]:
 async def cek_jurnal(nama_atau_issn: str, ctx: Context) -> dict[str, Any]:
     """Cek peringkat satu jurnal (label SINTA dan kuartil Scopus/SJR) dari nama atau ISSN-nya."""
     return await _ranker(ctx).check_journal(nama_atau_issn)
+
+
+@mcp.tool()
+async def simpan_sitasi(dois: list[str], ctx: Context, nama_file: str | None = None) -> dict[str, Any]:
+    """Simpan artikel sebagai file sitasi .ris di folder Downloads.
+
+    File .ris bisa diimpor ke Mendeley, Zotero, atau EndNote untuk membuat
+    sitasi dan daftar pustaka otomatis di Word. Berisi penulis, judul, jurnal,
+    tahun, volume, nomor, halaman, ISSN, DOI, dan abstrak. DOI yang tidak
+    terdaftar tidak dimasukkan. nama_file opsional (tanpa folder).
+    Maksimal 50 DOI per panggilan.
+    """
+    return await _ranker(ctx).export_citations(dois, nama_file)
 
 
 def main() -> None:

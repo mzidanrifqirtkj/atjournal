@@ -21,6 +21,7 @@ class Settings:
     data_dir: Path
     contact_email: str
     openalex_api_key: str
+    export_dir: Path = Path.home() / "Downloads"
     timeout: float = 20.0
 
     @property
@@ -41,4 +42,5 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         contact_email=os.environ.get("CONTACT_EMAIL", "").strip(),
         openalex_api_key=os.environ.get("OPENALEX_API_KEY", "").strip(),
+        export_dir=Path(os.environ.get("ATJOURNAL_EXPORT_DIR") or Path.home() / "Downloads"),
     )

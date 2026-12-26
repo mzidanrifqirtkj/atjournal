@@ -12,7 +12,7 @@ async def test_server_exposes_tools_and_instructions(tmp_path, monkeypatch):
     async with Client(mcp) as client:
         assert client.instructions and "search_papers" in client.instructions
         tools = {t.name for t in (await client.list_tools()).tools}
-        assert tools == {"peringkat_artikel", "cek_jurnal"}
+        assert tools == {"peringkat_artikel", "cek_jurnal", "simpan_sitasi"}
 
 
 @respx.mock

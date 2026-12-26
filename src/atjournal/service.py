@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import date
 from typing import Any
 
 import httpx
 
 from . import metadata as md
+from . import ris
 from .cache import Store
 from .config import Settings
 from .sjr import SjrIndex, normalize_issn
@@ -229,3 +232,80 @@ class Ranker:
         out["notes"] = self._notes()
         return out
 
+
+
+    async def _citation_record(self, doi: str) -> dict:
+        """Crossref first (richest bibliographic data), then doi.org for other agencies."""
+        msg = await md.crossref_work(self.client, self.settings, doi)
+        if msg is not None:
+            return {"record": ris.from_crossref(msg), "source": "Crossref"}
+        if await md.doi_registered(self.client, doi):
+            return {"record": None, "source": "doi.org"}
+        return {"record": None, "source": None}
+
+    async def export_citations(self, dois: list[str], filename: str | None = None) -> dict[str, Any]:
+        normalized: list[str] = []
+        failed: list[dict] = []
+        for raw in dois[:MAX_DOIS]:
+            doi = md.normalize_doi(raw)
+            if doi is None:
+                failed.append({"doi": raw, "reason": "Format DOI tidak valid."})
+            elif doi not in normalized:
+                normalized.append(doi)
+
+        # Crossref's public pool allows one concurrent request; the polite pool
+        # (requests carrying a contact email) allows a few more.
+        sem = asyncio.Semaphore(3 if self.settings.contact_email else 1)
+
+        async def lookup(doi: str):
+            async with sem:
+                try:
+                    return doi, await self._citation_record(doi), None
+                except md.LookupFailed as exc:
+                    return doi, None, str(exc)
+
+        found = await asyncio.gather(*(lookup(d) for d in normalized))
+
+        # DOIs Crossref does not know: try OpenAlex in one batch before settling for doi.org.
+        missing = [d for d, res, err in found if err is None and res["record"] is None]
+        try:
+            oa = await md.openalex_works(self.client, self.settings, missing, select=md.CITATION_FIELDS) if missing else {}
+        except md.LookupFailed:
+            oa = {}
+
+        records: list[dict] = []
+        incomplete: list[str] = []
+        for doi, res, err in found:
+            if err is not None:
+                failed.append({"doi": doi, "reason": f"Server data tidak bisa dihubungi ({err}). Coba lagi nanti."})
+            elif res["record"] is not None:
+                records.append(res["record"])
+            elif doi in oa:
+                records.append(ris.from_openalex(oa[doi]))
+            elif res["source"] == "doi.org":
+                records.append(ris.from_doi_only(doi))
+                incomplete.append(doi)
+            else:
+                failed.append({"doi": doi, "reason": "DOI tidak terdaftar. Tidak dimasukkan ke file."})
+
+        out: dict[str, Any] = {"saved": len(records), "failed": failed}
+        if not records:
+            out["file"] = None
+            out["reason"] = "Tidak ada artikel yang bisa disimpan."
+            return out
+        name = ris.safe_filename(filename) or f"sitasi-atjournal-{date.today().isoformat()}.ris"
+        path = ris.write_ris(records, self.settings.export_dir, name)
+        out["file"] = str(path)
+        if incomplete:
+            out["incomplete"] = incomplete
+            out["incomplete_note"] = (
+                "Data lengkap DOI ini tidak tersedia; di file hanya ada DOI dan link. "
+                "Setelah diimpor, gunakan fitur 'cari berdasarkan DOI' di Mendeley/Zotero untuk melengkapinya."
+            )
+        out["how_to_import"] = {
+            "Mendeley": "Buka Mendeley Reference Manager, klik Add new, pilih Import library, lalu pilih file .ris ini.",
+            "Zotero": "Buka Zotero, klik menu File, pilih Import, lalu pilih file .ris ini.",
+        }
+        if len(dois) > MAX_DOIS:
+            out["notes_extra"] = f"Hanya {MAX_DOIS} DOI pertama yang disimpan."
+        return out
