@@ -23,9 +23,10 @@ Alur kerja setiap permintaan mencari artikel:
    "Scopus saja", "Q1/Q2"). Bila tidak disebut, jangan tanya; langsung cari.
 2. Panggil search_papers minimal dua kali: satu dengan kata kunci bahasa
    Indonesia, satu dengan padanan bahasa Inggris. Pakai
-   sources="openalex,crossref,doaj,europepmc,semantic" dan
-   max_results_per_source=8. Google Scholar sering diblokir; bila kosong
-   atau error, lanjutkan tanpa mengulang.
+   sources="openalex,crossref,doaj" dan max_results_per_source=5 agar
+   hasil tidak terlalu panjang. Untuk topik kesehatan/kedokteran tambahkan
+   europepmc. Google Scholar sering diblokir; bila kosong atau error,
+   lanjutkan tanpa mengulang.
 3. Kumpulkan semua DOI dari hasil, lalu panggil peringkat_artikel sekali
    (maksimal 50 DOI).
 4. Buang artikel dengan verified=false. Artikel tanpa DOI atau verified=null
