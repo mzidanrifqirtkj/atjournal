@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -65,6 +66,8 @@ async def openalex_works(
 ) -> dict[str, dict]:
     """Fetch works by DOI in batches. Returns {normalized_doi: work}."""
     found: dict[str, dict] = {}
+    # "|" and "," are separators in OpenAlex filters; such DOIs go to Crossref instead.
+    dois = [d for d in dois if "|" not in d and "," not in d]
     for start in range(0, len(dois), BATCH):
         chunk = dois[start : start + BATCH]
         data = await _get(
@@ -86,8 +89,14 @@ async def openalex_works(
 
 async def crossref_work(client: httpx.AsyncClient, settings: Settings, doi: str) -> dict | None:
     params = {"mailto": settings.contact_email} if settings.contact_email else None
-    data = await _get(client, f"{CROSSREF}/works/{doi}", params)
+    data = await _get(client, f"{CROSSREF}/works/{quote(doi, safe='/')}", params)
     return data.get("message") if data else None
+
+
+async def doi_registered(client: httpx.AsyncClient, doi: str) -> bool:
+    """True if the DOI exists at doi.org, whichever registration agency issued it."""
+    data = await _get(client, f"https://doi.org/api/handles/{quote(doi, safe='/')}", {"type": "URL"})
+    return bool(data and data.get("responseCode") == 1)
 
 
 async def openalex_source_by_issn(

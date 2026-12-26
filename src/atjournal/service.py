@@ -12,6 +12,7 @@ from .config import Settings
 from .sjr import SjrIndex, normalize_issn
 
 THIRTY_DAYS = 30 * 24 * 3600
+ONE_DAY = 24 * 3600
 MAX_DOIS = 50
 
 
@@ -20,7 +21,12 @@ def _sinta_label(level: int | None) -> str | None:
 
 
 def _sjr_fields(sjr: SjrIndex, issns: list[str], title: str | None) -> dict:
-    hit = sjr.lookup(issns) or (sjr.lookup_title(title) if title else None)
+    # Title matching is only a fallback for records without ISSNs: a journal whose
+    # ISSNs are not in SJR must not inherit the quartile of a same-named journal.
+    if issns:
+        hit = sjr.lookup(issns)
+    else:
+        hit = sjr.lookup_title(title) if title else None
     return {
         "scopus_quartile": hit["quartile"] if hit else None,
         "sjr_score": hit["sjr"] if hit else None,
@@ -39,8 +45,10 @@ class Ranker:
         for issn in issns:
             key = f"source:{issn}"
             cached = self.store.get(key, THIRTY_DAYS)
-            if cached is not None:
-                return cached or None
+            if cached:
+                return cached
+            if cached is not None:  # cached miss: try the journal's other ISSNs
+                continue
             source = await md.openalex_source_by_issn(self.client, self.settings, issn)
             self.store.put(key, source or {})
             if source:
@@ -81,10 +89,29 @@ class Ranker:
     async def _from_crossref(self, doi: str) -> dict:
         work = await md.crossref_work(self.client, self.settings, doi)
         if work is None:
+            # Not every DOI is registered with Crossref (DataCite, mEDRA, JaLC...).
+            if await md.doi_registered(self.client, doi):
+                return {
+                    "doi": doi,
+                    "verified": True,
+                    "verified_by": "doi.org",
+                    "title": None,
+                    "year": None,
+                    "journal": None,
+                    "issn": [],
+                    "sinta": None,
+                    "scopus_quartile": None,
+                    "sjr_score": None,
+                    "sjr_year": None,
+                    "is_open_access": None,
+                    "link": f"https://doi.org/{doi}",
+                    "free_pdf_or_page": None,
+                    "warning": "DOI terdaftar, tetapi bukan di Crossref/OpenAlex (sering berupa dataset atau repositori). Data jurnal dan peringkat tidak tersedia.",
+                }
             return {
                 "doi": doi,
                 "verified": False,
-                "reason": "DOI tidak ditemukan di OpenAlex maupun Crossref. Jangan tampilkan artikel ini.",
+                "reason": "DOI tidak terdaftar di doi.org, OpenAlex, maupun Crossref. Jangan tampilkan artikel ini.",
             }
         issns = work.get("ISSN") or []
         journal = (work.get("container-title") or [None])[0]
@@ -125,7 +152,7 @@ class Ranker:
         pending = []
         by_doi: dict[str, dict] = {}
         for doi in normalized:
-            cached = self.store.get(f"work:{doi}", THIRTY_DAYS)
+            cached = self.store.get(f"work:{doi}", THIRTY_DAYS) or self.store.get(f"miss:{doi}", ONE_DAY)
             if cached is not None:
                 by_doi[doi] = cached
             else:
@@ -147,8 +174,10 @@ class Ranker:
                     "verified": None,
                     "reason": f"Server data sedang tidak bisa dihubungi ({exc}). Coba lagi nanti; jangan anggap palsu.",
                 }
-            if item.get("verified") is not None:
+            if item.get("verified"):
                 self.store.put(f"work:{doi}", item)
+            elif item.get("verified") is False:
+                self.store.put(f"miss:{doi}", item)
             by_doi[doi] = item
 
         for doi in normalized:

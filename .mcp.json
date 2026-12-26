@@ -3,20 +3,17 @@
     "paper-search": {
       "type": "stdio",
       "command": "paper-search-mcp",
-      "args": [],
-      "env": {
-        "UNPAYWALL_EMAIL": "${UNPAYWALL_EMAIL:-}",
-        "DOAJ_API_KEY": "${DOAJ_API_KEY:-}"
-      }
+      "args": []
     },
     "atjournal": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "--directory", ".", "atjournal-mcp"],
-      "env": {
-        "CONTACT_EMAIL": "${CONTACT_EMAIL:-}",
-        "OPENALEX_API_KEY": "${OPENALEX_API_KEY:-}"
-      }
+      "args": [
+        "run",
+        "--directory",
+        ".",
+        "atjournal-mcp"
+      ]
     }
   }
 }

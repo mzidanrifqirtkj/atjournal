@@ -22,6 +22,7 @@ async def test_tool_call_marks_fake_doi(tmp_path, monkeypatch):
         return_value=httpx.Response(200, json={"results": []})
     )
     respx.get(f"https://api.crossref.org/works/{FAKE}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://doi.org/api/handles/{FAKE}").mock(return_value=httpx.Response(404, json={"responseCode": 100}))
     async with Client(mcp) as client:
         result = await client.call_tool("peringkat_artikel", {"dois": [FAKE]})
         assert not result.is_error

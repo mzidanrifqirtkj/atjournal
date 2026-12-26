@@ -57,6 +57,7 @@ def mock_apis(openalex_results):
         return_value=httpx.Response(200, json=load("crossref_work.json"))
     )
     respx.get(f"https://api.crossref.org/works/{FAKE}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://doi.org/api/handles/{FAKE}").mock(return_value=httpx.Response(404, json={"responseCode": 100}))
     respx.get("https://api.openalex.org/sources/issn:2528-5874").mock(
         return_value=httpx.Response(200, json=load("openalex_source.json"))
     )
@@ -147,3 +148,60 @@ async def test_check_journal_by_issn_and_name(ranker):
     out = await ranker.check_journal("jurnal yang tidak ada")
     assert out["journals"] == []
     assert "tidak ditemukan" in out["reason"]
+
+
+@respx.mock
+async def test_cached_issn_miss_falls_through_to_other_issn(ranker, store):
+    store.put("source:0436-0265", {})  # first ISSN previously not found
+    respx.get("https://api.openalex.org/sources/issn:2528-5874").mock(
+        return_value=httpx.Response(200, json=load("openalex_source.json"))
+    )
+    source = await ranker._source_for_issns(["0436-0265", "2528-5874"])
+    assert source["listed_in"] == ["sinta-s2"]
+    source = await ranker._source_for_issns(["0436-0265", "2528-5874"])
+    assert source["listed_in"] == ["sinta-s2"]
+
+
+@respx.mock
+async def test_title_match_not_used_when_issns_differ(ranker, store):
+    import_csv(FIX / "scimagojr_2024_sample.csv", store)
+    work = {
+        "doi": "https://doi.org/10.1000/copycat.1",
+        "title": "x",
+        "publication_year": 2024,
+        "primary_location": {"source": {"display_name": "Ca-A Cancer Journal for Clinicians", "issn": ["9999-9999"], "listed_in": []}},
+        "open_access": {},
+    }
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": [work]}))
+    out = await ranker.rank_articles(["10.1000/copycat.1"])
+    assert out["results"][0]["scopus_quartile"] is None
+
+
+@respx.mock
+async def test_non_crossref_doi_verified_via_doi_org(ranker):
+    doi = "10.5281/zenodo.3242074"
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    respx.get(f"https://api.crossref.org/works/{doi}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://doi.org/api/handles/{doi}").mock(
+        return_value=httpx.Response(200, json={"responseCode": 1, "handle": doi})
+    )
+    r = (await ranker.rank_articles([doi]))["results"][0]
+    assert r["verified"] is True and r["verified_by"] == "doi.org"
+
+
+@respx.mock
+async def test_fake_doi_cached_only_as_short_lived_miss(ranker, store):
+    mock_apis([])
+    await ranker.rank_articles([FAKE])
+    assert store.get(f"work:{FAKE}", 10**9) is None
+    assert store.get(f"miss:{FAKE}", 10**9)["verified"] is False
+
+
+@respx.mock
+async def test_doi_with_hash_is_percent_encoded(ranker):
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    route = respx.get("https://api.crossref.org/works/10.1000/abc%231").mock(return_value=httpx.Response(404))
+    respx.get("https://doi.org/api/handles/10.1000/abc%231").mock(return_value=httpx.Response(404, json={"responseCode": 100}))
+    r = (await ranker.rank_articles(["10.1000/abc#1"]))["results"][0]
+    assert route.called
+    assert r["verified"] is False
