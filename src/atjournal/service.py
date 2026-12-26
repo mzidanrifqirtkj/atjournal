@@ -17,6 +17,39 @@ from .sjr import SjrIndex, normalize_issn
 THIRTY_DAYS = 30 * 24 * 3600
 ONE_DAY = 24 * 3600
 MAX_DOIS = 50
+# Whole-call time budget, so a tool call finishes before the MCP client gives up.
+TOOL_BUDGET_SECONDS = 40.0
+
+
+class OutOfTime(Exception):
+    pass
+
+
+async def run_limited(func, keys: list, limit: int, budget: float) -> dict:
+    """Run func(key) for every key, `limit` at a time, within `budget` seconds.
+
+    Returns {key: result or exception}. Keys still running when the budget ends
+    map to an OutOfTime instance.
+    """
+    sem = asyncio.Semaphore(limit)
+
+    async def one(key):
+        async with sem:
+            return await func(key)
+
+    tasks = {key: asyncio.create_task(one(key)) for key in keys}
+    if tasks:
+        await asyncio.wait(tasks.values(), timeout=budget)
+    out = {}
+    for key, task in tasks.items():
+        if not task.done():
+            task.cancel()
+            out[key] = OutOfTime()
+        elif task.exception() is not None:
+            out[key] = task.exception()
+        else:
+            out[key] = task.result()
+    return out
 
 
 def _sinta_label(level: int | None) -> str | None:
@@ -57,6 +90,11 @@ class Ranker:
             if source:
                 return source
         return None
+
+    def _crossref_limit(self) -> int:
+        # Crossref's public pool allows one concurrent request; the polite pool
+        # (requests carrying a contact email) allows a few more.
+        return 3 if self.settings.contact_email else 1
 
     def _notes(self) -> list[str]:
         notes = []
@@ -165,17 +203,19 @@ class Ranker:
             works = await md.openalex_works(self.client, self.settings, pending) if pending else {}
         except md.LookupFailed:
             works = {}
+        fallback = [d for d in pending if d not in works]
+        crossref = await run_limited(self._from_crossref, fallback, self._crossref_limit(), TOOL_BUDGET_SECONDS)
         for doi in pending:
-            try:
-                if doi in works:
-                    item = self._from_openalex(doi, works[doi])
-                else:
-                    item = await self._from_crossref(doi)
-            except md.LookupFailed as exc:
+            if doi in works:
+                item = self._from_openalex(doi, works[doi])
+            else:
+                item = crossref[doi]
+            if isinstance(item, BaseException):
+                why = "waktu habis" if isinstance(item, OutOfTime) else str(item)
                 item = {
                     "doi": doi,
                     "verified": None,
-                    "reason": f"Server data sedang tidak bisa dihubungi ({exc}). Coba lagi nanti; jangan anggap palsu.",
+                    "reason": f"Server data sedang tidak bisa dihubungi ({why}). Coba lagi nanti; jangan anggap palsu.",
                 }
             if item.get("verified"):
                 self.store.put(f"work:{doi}", item)
@@ -253,21 +293,13 @@ class Ranker:
             elif doi not in normalized:
                 normalized.append(doi)
 
-        # Crossref's public pool allows one concurrent request; the polite pool
-        # (requests carrying a contact email) allows a few more.
-        sem = asyncio.Semaphore(3 if self.settings.contact_email else 1)
+        found = await run_limited(
+            self._citation_record, normalized, self._crossref_limit(), TOOL_BUDGET_SECONDS
+        )
 
-        async def lookup(doi: str):
-            async with sem:
-                try:
-                    return doi, await self._citation_record(doi), None
-                except md.LookupFailed as exc:
-                    return doi, None, str(exc)
-
-        found = await asyncio.gather(*(lookup(d) for d in normalized))
-
-        # DOIs Crossref does not know: try OpenAlex in one batch before settling for doi.org.
-        missing = [d for d, res, err in found if err is None and res["record"] is None]
+        # Anything Crossref could not supply (unknown, unreachable, out of time):
+        # try OpenAlex in one batch before settling for a DOI-only entry.
+        missing = [d for d in normalized if isinstance(found[d], BaseException) or found[d]["record"] is None]
         try:
             oa = await md.openalex_works(self.client, self.settings, missing, select=md.CITATION_FIELDS) if missing else {}
         except md.LookupFailed:
@@ -275,13 +307,15 @@ class Ranker:
 
         records: list[dict] = []
         incomplete: list[str] = []
-        for doi, res, err in found:
-            if err is not None:
-                failed.append({"doi": doi, "reason": f"Server data tidak bisa dihubungi ({err}). Coba lagi nanti."})
-            elif res["record"] is not None:
+        for doi in normalized:
+            res = found[doi]
+            if not isinstance(res, BaseException) and res["record"] is not None:
                 records.append(res["record"])
             elif doi in oa:
                 records.append(ris.from_openalex(oa[doi]))
+            elif isinstance(res, BaseException):
+                why = "waktu habis" if isinstance(res, OutOfTime) else str(res)
+                failed.append({"doi": doi, "reason": f"Server data tidak bisa dihubungi ({why}). Coba lagi nanti."})
             elif res["source"] == "doi.org":
                 records.append(ris.from_doi_only(doi))
                 incomplete.append(doi)

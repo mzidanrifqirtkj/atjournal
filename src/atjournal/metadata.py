@@ -73,7 +73,10 @@ async def _get(client: httpx.AsyncClient, url: str, params: dict | None = None) 
         if resp.status_code == 404:
             return None
         if resp.status_code == 200:
-            return resp.json()
+            try:
+                return resp.json()
+            except ValueError as exc:  # e.g. an HTML maintenance page served with 200
+                raise LookupFailed(f"{url}: invalid JSON response") from exc
         if resp.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
             await asyncio.sleep(_retry_delay(resp, attempt))
             continue
