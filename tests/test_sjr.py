@@ -61,3 +61,25 @@ def test_reimport_replaces_old_data(store, tmp_path):
     assert idx.lookup(["2088-8139"])["quartile"] == "Q3"
     assert idx.lookup(["0007-9235"]) is None
     assert store.get_meta("sjr_year") == "2025"
+
+
+def test_import_without_rows_keeps_old_data(store, tmp_path):
+    import_csv(FIXTURE, store)
+    empty = tmp_path / "scimagojr kosong.csv"
+    empty.write_text("Rank;Sourceid;Title;Type;Issn;SJR;SJR Best Quartile\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        import_csv(empty, store)
+    assert SjrIndex(store).lookup(["0007-9235"])["quartile"] == "Q1"
+
+
+@pytest.mark.parametrize("content", [None, "bukan,file,scimago\n1,2,3\n"])
+def test_cli_reports_bad_file_without_traceback(tmp_path, monkeypatch, capsys, content):
+    from atjournal.sjr import main
+
+    monkeypatch.setenv("ATJOURNAL_DATA_DIR", str(tmp_path / "data"))
+    path = tmp_path / "scimagojr.csv"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert main([str(path)]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("GAGAL") and "Traceback" not in out

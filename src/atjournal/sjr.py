@@ -79,6 +79,9 @@ def import_csv(path: Path | str, store: Store) -> int:
             issn = normalize_issn(raw)
             if issn:
                 rows.append((issn, normalize_title(title), quartile, sjr_value, year))
+    if not rows:
+        # Keep the previous import rather than replacing it with nothing.
+        raise ValueError("CSV SCImago tidak berisi jurnal ber-ISSN")
 
     with store.conn:
         store.conn.execute("DELETE FROM sjr")
@@ -134,7 +137,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     settings = load_settings()
     store = Store(settings.db_path)
-    n = import_csv(args[0], store)
+    try:
+        n = import_csv(args[0], store)
+    except (OSError, ValueError, UnicodeDecodeError, csv.Error, StopIteration) as exc:
+        print(f"GAGAL: {args[0]} tidak bisa dibaca sebagai CSV SCImago ({exc or type(exc).__name__}).")
+        return 1
     print(f"Berhasil mengimpor {n} jurnal (tahun data: {store.get_meta('sjr_year') or 'tidak diketahui'}).")
     print(f"Database: {settings.db_path}")
     return 0
