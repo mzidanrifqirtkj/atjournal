@@ -13,6 +13,7 @@ dependencies = [
 [project.scripts]
 atjournal-mcp = "atjournal.server:main"
 atjournal-import-sjr = "atjournal.sjr:main"
+atjournal-setup-desktop = "atjournal.desktop:main"
 
 [dependency-groups]
 dev = [
