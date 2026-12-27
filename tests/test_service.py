@@ -205,3 +205,161 @@ async def test_doi_with_hash_is_percent_encoded(ranker):
     r = (await ranker.rank_articles(["10.1000/abc#1"]))["results"][0]
     assert route.called
     assert r["verified"] is False
+
+
+@pytest.fixture
+async def exporter(tmp_path, store):
+    s = Settings(data_dir=tmp_path, contact_email="", openalex_api_key="", export_dir=tmp_path / "Downloads")
+    async with httpx.AsyncClient() as client:
+        yield Ranker(s, store, client)
+
+
+@respx.mock
+async def test_export_citations_writes_ris(exporter, tmp_path):
+    datacite = "10.5281/zenodo.3242074"
+    oa_only = "10.1000/oa.1"
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(
+        return_value=httpx.Response(200, json=load("crossref_work.json"))
+    )
+    for d in (FAKE, datacite, oa_only):
+        respx.get(f"https://api.crossref.org/works/{d}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://doi.org/api/handles/{FAKE}").mock(return_value=httpx.Response(404, json={"responseCode": 100}))
+    respx.get(f"https://doi.org/api/handles/{datacite}").mock(return_value=httpx.Response(200, json={"responseCode": 1}))
+    respx.get(f"https://doi.org/api/handles/{oa_only}").mock(return_value=httpx.Response(200, json={"responseCode": 1}))
+    respx.get("https://api.openalex.org/works").mock(
+        return_value=httpx.Response(200, json={"results": [{
+            "doi": f"https://doi.org/{oa_only}", "title": "Dari OpenAlex", "publication_year": 2022,
+            "type": "article", "authorships": [{"author": {"display_name": "Budi"}}], "biblio": {},
+            "primary_location": {"source": {"display_name": "Jurnal X", "issn": []}},
+        }]})
+    )
+
+    out = await exporter.export_citations([CR_DOI, FAKE, datacite, oa_only, "bukan"], "stunting")
+    assert out["saved"] == 3
+    assert {f["doi"] for f in out["failed"]} == {FAKE, "bukan"}
+    assert out["incomplete"] == [datacite]
+    path = Path(out["file"])
+    assert path.parent == tmp_path / "Downloads" and path.name == "stunting.ris"
+    text = path.read_text(encoding="utf-8")
+    assert text.count("ER  - ") == 3
+    assert "TI  - Dari OpenAlex" in text
+    assert f"DO  - {datacite}" in text
+    assert "Mendeley" in out["how_to_import"]
+
+
+@respx.mock
+async def test_export_nothing_valid_writes_no_file(exporter, tmp_path):
+    respx.get(f"https://api.crossref.org/works/{FAKE}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://doi.org/api/handles/{FAKE}").mock(return_value=httpx.Response(404, json={"responseCode": 100}))
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    out = await exporter.export_citations([FAKE])
+    assert out["saved"] == 0 and out["file"] is None
+    assert not (tmp_path / "Downloads").exists()
+
+
+@respx.mock
+async def test_export_network_failure_reported(exporter):
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(side_effect=httpx.ConnectError("down"))
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    out = await exporter.export_citations([CR_DOI])
+    assert out["saved"] == 0
+    assert "tidak bisa dihubungi" in out["failed"][0]["reason"]
+
+
+@respx.mock
+async def test_rate_limited_request_is_retried(exporter, monkeypatch):
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr("atjournal.metadata.asyncio.sleep", fake_sleep)
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(side_effect=[
+        httpx.Response(429, headers={"Retry-After": "2"}),
+        httpx.Response(503),
+        httpx.Response(200, json=load("crossref_work.json")),
+    ])
+    out = await exporter.export_citations([CR_DOI])
+    assert out["saved"] == 1
+    assert sleeps == [2.0, 2.0]
+
+
+@respx.mock
+async def test_rate_limit_gives_up_after_max_attempts(exporter, monkeypatch):
+    async def fake_sleep(seconds):
+        pass
+
+    monkeypatch.setattr("atjournal.metadata.asyncio.sleep", fake_sleep)
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(return_value=httpx.Response(429))
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    out = await exporter.export_citations([CR_DOI])
+    assert out["saved"] == 0
+    assert "429" in out["failed"][0]["reason"]
+
+
+OA_CITATION = {
+    "doi": f"https://doi.org/{CR_DOI}", "title": "Dari OpenAlex", "publication_year": 2021,
+    "type": "article", "authorships": [{"author": {"display_name": "Zenderi Wardani"}}], "biblio": {},
+    "primary_location": {"source": {"display_name": "Gizi Indonesia", "issn": []}},
+}
+
+
+@respx.mock
+async def test_export_uses_openalex_when_crossref_down(exporter, monkeypatch):
+    async def fake_sleep(seconds):
+        pass
+
+    monkeypatch.setattr("atjournal.metadata.asyncio.sleep", fake_sleep)
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(return_value=httpx.Response(503))
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": [OA_CITATION]}))
+    out = await exporter.export_citations([CR_DOI])
+    assert out["saved"] == 1 and out["failed"] == []
+    assert "TI  - Dari OpenAlex" in Path(out["file"]).read_text(encoding="utf-8")
+
+
+@respx.mock
+async def test_invalid_json_affects_only_that_doi(exporter):
+    other = "10.1000/rusak.1"
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(
+        return_value=httpx.Response(200, json=load("crossref_work.json"))
+    )
+    respx.get(f"https://api.crossref.org/works/{other}").mock(
+        return_value=httpx.Response(200, text="<html>maintenance</html>")
+    )
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    out = await exporter.export_citations([CR_DOI, other])
+    assert out["saved"] == 1
+    assert out["failed"][0]["doi"] == other and "invalid JSON" in out["failed"][0]["reason"]
+
+
+@respx.mock
+async def test_export_stops_at_time_budget(exporter, monkeypatch):
+    import asyncio as aio
+
+    monkeypatch.setattr("atjournal.service.TOOL_BUDGET_SECONDS", 0.05)
+
+    async def slow(request):
+        await aio.sleep(5)
+        return httpx.Response(200, json=load("crossref_work.json"))
+
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(side_effect=slow)
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    out = await exporter.export_citations([CR_DOI])
+    assert out["saved"] == 0
+    assert "waktu habis" in out["failed"][0]["reason"]
+
+
+@respx.mock
+async def test_rank_crossref_fallback_respects_budget(ranker, monkeypatch):
+    import asyncio as aio
+
+    monkeypatch.setattr("atjournal.service.TOOL_BUDGET_SECONDS", 0.05)
+
+    async def slow(request):
+        await aio.sleep(5)
+        return httpx.Response(404)
+
+    respx.get("https://api.openalex.org/works").mock(return_value=httpx.Response(200, json={"results": []}))
+    respx.get(f"https://api.crossref.org/works/{CR_DOI}").mock(side_effect=slow)
+    r = (await ranker.rank_articles([CR_DOI]))["results"][0]
+    assert r["verified"] is None and "waktu habis" in r["reason"]

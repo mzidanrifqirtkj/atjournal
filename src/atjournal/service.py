@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import date
 from typing import Any
 
 import httpx
 
 from . import metadata as md
+from . import ris
 from .cache import Store
 from .config import Settings
 from .sjr import SjrIndex, normalize_issn
@@ -14,6 +17,39 @@ from .sjr import SjrIndex, normalize_issn
 THIRTY_DAYS = 30 * 24 * 3600
 ONE_DAY = 24 * 3600
 MAX_DOIS = 50
+# Whole-call time budget, so a tool call finishes before the MCP client gives up.
+TOOL_BUDGET_SECONDS = 40.0
+
+
+class OutOfTime(Exception):
+    pass
+
+
+async def run_limited(func, keys: list, limit: int, budget: float) -> dict:
+    """Run func(key) for every key, `limit` at a time, within `budget` seconds.
+
+    Returns {key: result or exception}. Keys still running when the budget ends
+    map to an OutOfTime instance.
+    """
+    sem = asyncio.Semaphore(limit)
+
+    async def one(key):
+        async with sem:
+            return await func(key)
+
+    tasks = {key: asyncio.create_task(one(key)) for key in keys}
+    if tasks:
+        await asyncio.wait(tasks.values(), timeout=budget)
+    out = {}
+    for key, task in tasks.items():
+        if not task.done():
+            task.cancel()
+            out[key] = OutOfTime()
+        elif task.exception() is not None:
+            out[key] = task.exception()
+        else:
+            out[key] = task.result()
+    return out
 
 
 def _sinta_label(level: int | None) -> str | None:
@@ -54,6 +90,11 @@ class Ranker:
             if source:
                 return source
         return None
+
+    def _crossref_limit(self) -> int:
+        # Crossref's public pool allows one concurrent request; the polite pool
+        # (requests carrying a contact email) allows a few more.
+        return 3 if self.settings.contact_email else 1
 
     def _notes(self) -> list[str]:
         notes = []
@@ -162,17 +203,19 @@ class Ranker:
             works = await md.openalex_works(self.client, self.settings, pending) if pending else {}
         except md.LookupFailed:
             works = {}
+        fallback = [d for d in pending if d not in works]
+        crossref = await run_limited(self._from_crossref, fallback, self._crossref_limit(), TOOL_BUDGET_SECONDS)
         for doi in pending:
-            try:
-                if doi in works:
-                    item = self._from_openalex(doi, works[doi])
-                else:
-                    item = await self._from_crossref(doi)
-            except md.LookupFailed as exc:
+            if doi in works:
+                item = self._from_openalex(doi, works[doi])
+            else:
+                item = crossref[doi]
+            if isinstance(item, BaseException):
+                why = "waktu habis" if isinstance(item, OutOfTime) else str(item)
                 item = {
                     "doi": doi,
                     "verified": None,
-                    "reason": f"Server data sedang tidak bisa dihubungi ({exc}). Coba lagi nanti; jangan anggap palsu.",
+                    "reason": f"Server data sedang tidak bisa dihubungi ({why}). Coba lagi nanti; jangan anggap palsu.",
                 }
             if item.get("verified"):
                 self.store.put(f"work:{doi}", item)
@@ -229,3 +272,74 @@ class Ranker:
         out["notes"] = self._notes()
         return out
 
+
+
+    async def _citation_record(self, doi: str) -> dict:
+        """Crossref first (richest bibliographic data), then doi.org for other agencies."""
+        msg = await md.crossref_work(self.client, self.settings, doi)
+        if msg is not None:
+            return {"record": ris.from_crossref(msg), "source": "Crossref"}
+        if await md.doi_registered(self.client, doi):
+            return {"record": None, "source": "doi.org"}
+        return {"record": None, "source": None}
+
+    async def export_citations(self, dois: list[str], filename: str | None = None) -> dict[str, Any]:
+        normalized: list[str] = []
+        failed: list[dict] = []
+        for raw in dois[:MAX_DOIS]:
+            doi = md.normalize_doi(raw)
+            if doi is None:
+                failed.append({"doi": raw, "reason": "Format DOI tidak valid."})
+            elif doi not in normalized:
+                normalized.append(doi)
+
+        found = await run_limited(
+            self._citation_record, normalized, self._crossref_limit(), TOOL_BUDGET_SECONDS
+        )
+
+        # Anything Crossref could not supply (unknown, unreachable, out of time):
+        # try OpenAlex in one batch before settling for a DOI-only entry.
+        missing = [d for d in normalized if isinstance(found[d], BaseException) or found[d]["record"] is None]
+        try:
+            oa = await md.openalex_works(self.client, self.settings, missing, select=md.CITATION_FIELDS) if missing else {}
+        except md.LookupFailed:
+            oa = {}
+
+        records: list[dict] = []
+        incomplete: list[str] = []
+        for doi in normalized:
+            res = found[doi]
+            if not isinstance(res, BaseException) and res["record"] is not None:
+                records.append(res["record"])
+            elif doi in oa:
+                records.append(ris.from_openalex(oa[doi]))
+            elif isinstance(res, BaseException):
+                why = "waktu habis" if isinstance(res, OutOfTime) else str(res)
+                failed.append({"doi": doi, "reason": f"Server data tidak bisa dihubungi ({why}). Coba lagi nanti."})
+            elif res["source"] == "doi.org":
+                records.append(ris.from_doi_only(doi))
+                incomplete.append(doi)
+            else:
+                failed.append({"doi": doi, "reason": "DOI tidak terdaftar. Tidak dimasukkan ke file."})
+
+        out: dict[str, Any] = {"saved": len(records), "failed": failed}
+        if not records:
+            out["file"] = None
+            out["reason"] = "Tidak ada artikel yang bisa disimpan."
+            return out
+        name = ris.safe_filename(filename) or f"sitasi-atjournal-{date.today().isoformat()}.ris"
+        path = ris.write_ris(records, self.settings.export_dir, name)
+        out["file"] = str(path)
+        if incomplete:
+            out["incomplete"] = incomplete
+            out["incomplete_note"] = (
+                "Data lengkap DOI ini tidak tersedia; di file hanya ada DOI dan link. "
+                "Setelah diimpor, gunakan fitur 'cari berdasarkan DOI' di Mendeley/Zotero untuk melengkapinya."
+            )
+        out["how_to_import"] = {
+            "Mendeley": "Buka Mendeley Reference Manager, klik Add new, pilih Import library, lalu pilih file .ris ini.",
+            "Zotero": "Buka Zotero, klik menu File, pilih Import, lalu pilih file .ris ini.",
+        }
+        if len(dois) > MAX_DOIS:
+            out["notes_extra"] = f"Hanya {MAX_DOIS} DOI pertama yang disimpan."
+        return out
