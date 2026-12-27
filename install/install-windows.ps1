@@ -98,32 +98,37 @@ if ($SjrCsv) {
     Write-Host "taruh di folder di atas, lalu jalankan pasang.bat lagi." -ForegroundColor Yellow
 }
 
-# 5. Claude Desktop rewrites its config while running, so it must be closed first.
+# 5. Claude Desktop can write its config back when it quits, which would undo
+#    step 6, so it must be closed before the config is changed.
 Write-Step 5 "Memeriksa Claude Desktop"
-if (Get-ClaudeDesktop) {
+$tries = 0
+while (Get-ClaudeDesktop) {
+    $tries++
+    if ($tries -gt 3) { Stop-WithError "Claude Desktop masih terbuka. Tutup Claude Desktop, lalu jalankan pasang.bat lagi." }
     Write-Host "Claude Desktop sedang terbuka. Tutup sepenuhnya: klik kanan ikon Claude di pojok kanan bawah layar, pilih Quit." -ForegroundColor Yellow
-    Read-Host "Tekan Enter setelah Claude Desktop ditutup" | Out-Null
-    if (Get-ClaudeDesktop) {
-        Write-Host "Claude Desktop masih terbuka. Pemasangan dilanjutkan; tutup lalu buka ulang Claude Desktop setelah selesai." -ForegroundColor Yellow
+    $answer = Read-Host "Tekan Enter setelah ditutup, atau ketik T lalu Enter agar pemasang yang menutupnya"
+    if ($answer.Trim().ToUpper() -eq "T") {
+        Get-ClaudeDesktop | Stop-Process -Force -ErrorAction SilentlyContinue
     }
-} else {
-    Write-Host "Claude Desktop tidak sedang terbuka."
+    Start-Sleep -Seconds 2
 }
+Write-Host "Claude Desktop tidak sedang terbuka."
 
 # 6. Register both servers in claude_desktop_config.json.
 Write-Step 6 "Mendaftarkan atjournal di Claude Desktop"
 if (-not $PSBoundParameters.ContainsKey("Email")) {
     Write-Host "Email dipakai sebagai kontak saat meminta data ke OpenAlex, Crossref, dan Unpaywall"
-    Write-Host "(permintaan lebih jarang ditolak). Boleh dikosongkan."
-    $Email = Read-Host "Email (tekan Enter untuk lewati)"
+    Write-Host "(permintaan lebih jarang ditolak). Boleh dikosongkan; email yang pernah diisi akan dihapus."
+    $Email = Read-Host "Email (tekan Enter untuk tanpa email)"
 }
 $Downloads = $null
 try { $Downloads = (New-Object -ComObject Shell.Application).NameSpace("shell:Downloads").Self.Path } catch { }
 if (-not $Downloads) { $Downloads = Join-Path $env:USERPROFILE "Downloads" }
 
-$setupArgs = @("--bin-dir", $BinDir, "--export-dir", $Downloads)
-if ($Email) { $setupArgs += @("--email", $Email.Trim()) }
-if ($OpenAlexKey) { $setupArgs += @("--openalex-key", $OpenAlexKey.Trim()) }
+# "--name=value" keeps an empty value: Windows PowerShell 5.1 drops empty native arguments.
+# An empty email removes the old one. The OpenAlex key is only changed when -OpenAlexKey is given.
+$setupArgs = @("--bin-dir", $BinDir, "--export-dir", $Downloads, "--email=$($Email.Trim())")
+if ($PSBoundParameters.ContainsKey("OpenAlexKey")) { $setupArgs += "--openalex-key=$($OpenAlexKey.Trim())" }
 & (Join-Path $BinDir "atjournal-setup-desktop.exe") @setupArgs
 if ($LASTEXITCODE -ne 0) { Stop-WithError "Pengaturan Claude Desktop tidak bisa diubah." }
 

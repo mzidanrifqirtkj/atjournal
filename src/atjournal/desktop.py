@@ -57,8 +57,8 @@ def find_executable(name: str, bin_dir: Path | None) -> Path | None:
 def build_servers(
     bin_dir: Path | None,
     *,
-    email: str,
-    openalex_key: str,
+    email: str | None,
+    openalex_key: str | None,
     data_dir: Path,
     export_dir: Path,
 ) -> dict[str, dict[str, Any]]:
@@ -67,10 +67,15 @@ def build_servers(
     Claude Desktop starts servers with a reduced environment, so every path the
     atjournal server needs is passed explicitly instead of relying on
     %LOCALAPPDATA% or %USERPROFILE% being set.
+
+    email and openalex_key: None keeps whatever the existing config has, an
+    empty string removes it, anything else sets it. In the returned env a value
+    of None marks a variable to remove; merge_config drops those.
     """
-    email = email.strip()
-    if email and ("@" not in email or " " in email):
-        raise ConfigError(f"Alamat email tidak valid: {email!r}")
+    if email is not None:
+        email = email.strip()
+        if email and ("@" not in email or " " in email):
+            raise ConfigError(f"Alamat email tidak valid: {email!r}")
     commands = {}
     for key, program in PROGRAMS.items():
         path = find_executable(program, bin_dir)
@@ -78,17 +83,17 @@ def build_servers(
             raise ConfigError(f"Program {program} tidak ditemukan. Jalankan ulang pemasangan dari awal.")
         commands[key] = str(path)
 
-    paper_env = {"PYTHONUTF8": "1"}
-    atjournal_env = {
+    paper_env: dict[str, str | None] = {"PYTHONUTF8": "1"}
+    atjournal_env: dict[str, str | None] = {
         "PYTHONUTF8": "1",
         "ATJOURNAL_DATA_DIR": str(data_dir),
         "ATJOURNAL_EXPORT_DIR": str(export_dir),
     }
-    if email:
-        paper_env["UNPAYWALL_EMAIL"] = email
-        atjournal_env["CONTACT_EMAIL"] = email
-    if openalex_key.strip():
-        atjournal_env["OPENALEX_API_KEY"] = openalex_key.strip()
+    if email is not None:
+        paper_env["UNPAYWALL_EMAIL"] = email or None
+        atjournal_env["CONTACT_EMAIL"] = email or None
+    if openalex_key is not None:
+        atjournal_env["OPENALEX_API_KEY"] = openalex_key.strip() or None
     return {
         "paper-search": {"command": commands["paper-search"], "args": [], "env": paper_env},
         "atjournal": {"command": commands["atjournal"], "args": [], "env": atjournal_env},
@@ -99,7 +104,8 @@ def merge_config(text: str | None, servers: Mapping[str, dict[str, Any]]) -> dic
     """Return the config with our servers set; everything else is kept.
 
     Environment variables someone added by hand to our entries (for example an
-    API key) survive a re-run unless the installer sets the same variable.
+    API key) survive a re-run unless the installer sets or removes the same
+    variable (an env value of None means remove).
     """
     if text is None or not text.strip():
         data: dict[str, Any] = {}
@@ -119,9 +125,8 @@ def merge_config(text: str | None, servers: Mapping[str, dict[str, Any]]) -> dic
     for name, entry in servers.items():
         old = current.get(name)
         old_env = old.get("env") if isinstance(old, dict) else None
-        if isinstance(old_env, dict):
-            entry = {**entry, "env": {**old_env, **entry.get("env", {})}}
-        merged[name] = entry
+        env = {**(old_env if isinstance(old_env, dict) else {}), **entry.get("env", {})}
+        merged[name] = {**entry, "env": {k: v for k, v in env.items() if v is not None}}
     data["mcpServers"] = merged
     return data
 
@@ -152,8 +157,14 @@ def main(argv: list[str] | None = None) -> int:
         description="Daftarkan server paper-search dan atjournal di Claude Desktop.",
     )
     parser.add_argument("--bin-dir", type=Path, help="folder program dari `uv tool dir --bin`")
-    parser.add_argument("--email", default="", help="email kontak untuk OpenAlex/Crossref/Unpaywall (opsional)")
-    parser.add_argument("--openalex-key", default="", help="kunci API OpenAlex (opsional)")
+    parser.add_argument(
+        "--email",
+        help="email kontak untuk OpenAlex/Crossref/Unpaywall; --email= menghapusnya, tanpa opsi ini nilai lama dipakai",
+    )
+    parser.add_argument(
+        "--openalex-key",
+        help="kunci API OpenAlex; --openalex-key= menghapusnya, tanpa opsi ini nilai lama dipakai",
+    )
     parser.add_argument("--export-dir", type=Path, help="folder tujuan file sitasi .ris (bawaan: Downloads)")
     parser.add_argument("--config", type=Path, action="append", help="file pengaturan tujuan (bisa diulang)")
     args = parser.parse_args(argv)
@@ -171,19 +182,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"GAGAL: {exc}")
         return 1
 
-    failed = False
+    # On Windows a machine can hold both the installer copy and a Microsoft Store
+    # copy of the config. One that cannot be written is only a warning as long as
+    # another one was written.
+    written = 0
     now = datetime.now()
     for path in args.config or config_paths():
         try:
             status, backup = write_config(path, servers, now)
         except (ConfigError, OSError) as exc:
-            print(f"GAGAL: {path}: {exc}")
-            failed = True
+            print(f"PERINGATAN: {path} tidak diubah: {exc}")
             continue
+        written += 1
         print(f"Pengaturan {status}: {path}")
         if backup:
             print(f"  Cadangan file lama: {backup}")
-    if failed:
+    if not written:
+        print("GAGAL: tidak ada file pengaturan Claude Desktop yang bisa diubah.")
         return 1
     print("Selesai. Tutup Claude Desktop sepenuhnya (juga dari ikon di pojok kanan bawah), lalu buka lagi.")
     return 0

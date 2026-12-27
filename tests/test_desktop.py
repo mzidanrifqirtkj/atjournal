@@ -18,7 +18,7 @@ def make_bin(tmp_path: Path, suffix: str = ".exe") -> Path:
 
 
 def servers(bin_dir: Path, **kwargs) -> dict:
-    defaults = dict(email="", openalex_key="", data_dir=Path("D"), export_dir=Path("E"))
+    defaults = dict(email=None, openalex_key=None, data_dir=Path("D"), export_dir=Path("E"))
     defaults.update(kwargs)
     return desktop.build_servers(bin_dir, **defaults)
 
@@ -60,12 +60,29 @@ def test_build_servers_uses_absolute_exe_paths_and_env(tmp_path):
     }
 
 
-def test_build_servers_finds_unix_executables_and_omits_empty_values(tmp_path):
+def test_build_servers_finds_unix_executables_and_omits_unset_values(tmp_path):
     bin_dir = make_bin(tmp_path, suffix="")
     result = servers(bin_dir)
     assert result["atjournal"]["command"] == str(bin_dir / "atjournal-mcp")
     assert "CONTACT_EMAIL" not in result["atjournal"]["env"]
+    assert "OPENALEX_API_KEY" not in result["atjournal"]["env"]
     assert "UNPAYWALL_EMAIL" not in result["paper-search"]["env"]
+
+
+def test_rerun_with_blank_values_removes_them_and_omitted_values_are_kept(tmp_path):
+    bin_dir = make_bin(tmp_path)
+    first = desktop.merge_config(None, servers(bin_dir, email="lama@contoh.id", openalex_key="KEY"))
+    text = json.dumps(first)
+    # Blank email (prompt skipped): both email variables go away; key not given: kept.
+    merged = desktop.merge_config(text, servers(bin_dir, email=""))
+    assert "CONTACT_EMAIL" not in merged["mcpServers"]["atjournal"]["env"]
+    assert "UNPAYWALL_EMAIL" not in merged["mcpServers"]["paper-search"]["env"]
+    assert merged["mcpServers"]["atjournal"]["env"]["OPENALEX_API_KEY"] == "KEY"
+    # Blank key given explicitly: removed.
+    merged = desktop.merge_config(text, servers(bin_dir, openalex_key=""))
+    assert "OPENALEX_API_KEY" not in merged["mcpServers"]["atjournal"]["env"]
+    assert merged["mcpServers"]["atjournal"]["env"]["CONTACT_EMAIL"] == "lama@contoh.id"
+    assert None not in merged["mcpServers"]["atjournal"]["env"].values()
 
 
 def test_build_servers_reports_missing_program(tmp_path, monkeypatch):
@@ -87,6 +104,7 @@ def test_merge_keeps_other_settings_and_manual_env(tmp_path):
         "mcpServers": {
             "filesystem": {"command": "npx", "args": ["-y", "x"]},
             "atjournal": {"command": "old.exe", "args": [], "env": {"OPENALEX_API_KEY": "MANUAL", "PYTHONUTF8": "0"}},
+            "paper-search": {"command": "old.exe", "env": {"DOAJ_API_KEY": "DOAJ"}},
         },
     }
     new = servers(make_bin(tmp_path))
@@ -96,6 +114,7 @@ def test_merge_keeps_other_settings_and_manual_env(tmp_path):
     assert merged["mcpServers"]["atjournal"]["command"] == new["atjournal"]["command"]
     assert merged["mcpServers"]["atjournal"]["env"]["OPENALEX_API_KEY"] == "MANUAL"
     assert merged["mcpServers"]["atjournal"]["env"]["PYTHONUTF8"] == "1"
+    assert merged["mcpServers"]["paper-search"]["env"]["DOAJ_API_KEY"] == "DOAJ"
     assert set(merged["mcpServers"]) == {"filesystem", "atjournal", "paper-search"}
 
 
@@ -174,3 +193,23 @@ def test_main_returns_error_code_on_broken_config(tmp_path, capsys):
     code = desktop.main(["--bin-dir", str(make_bin(tmp_path)), "--config", str(path)])
     assert code == 1
     assert "GAGAL" in capsys.readouterr().out
+
+
+def test_main_succeeds_when_one_of_several_configs_is_broken(tmp_path, capsys):
+    good, broken = tmp_path / "a" / "c.json", tmp_path / "b" / "c.json"
+    broken.parent.mkdir()
+    broken.write_text("{oops")
+    code = desktop.main(["--bin-dir", str(make_bin(tmp_path)), "--config", str(good), "--config", str(broken)])
+    assert code == 0
+    assert "atjournal" in json.loads(good.read_text())["mcpServers"]
+    assert broken.read_text() == "{oops"
+    out = capsys.readouterr().out
+    assert "PERINGATAN" in out and str(broken) in out
+
+
+def test_main_parses_blank_email_flag(tmp_path):
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps({"mcpServers": {"atjournal": {"command": "x", "env": {"CONTACT_EMAIL": "lama@contoh.id"}}}}))
+    # PowerShell 5.1 drops empty native arguments, so the installer passes --email=
+    assert desktop.main(["--bin-dir", str(make_bin(tmp_path)), "--email=", "--config", str(path)]) == 0
+    assert "CONTACT_EMAIL" not in json.loads(path.read_text())["mcpServers"]["atjournal"]["env"]

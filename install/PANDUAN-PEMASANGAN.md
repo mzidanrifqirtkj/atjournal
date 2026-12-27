@@ -45,8 +45,8 @@ Kalau file sudah ada di komputer lain, salin saja. Tanpa file ini atjournal teta
    1. memasang `uv` (pemasang Python) bila belum ada;
    2. memasang paper-search-mcp dan atjournal;
    3. mengimpor data Scopus dari file CSV;
-   4. memeriksa apakah Claude Desktop masih terbuka;
-   5. menanyakan email (opsional: tekan Enter untuk lewati). Email dipakai sebagai kontak saat meminta data ke OpenAlex, Crossref, dan Unpaywall, sehingga permintaan lebih jarang ditolak. Email ini tidak dikirim ke tempat lain;
+   4. memeriksa apakah Claude Desktop masih terbuka. Bila masih terbuka, tutup lewat **Quit** lalu tekan Enter, atau ketik `T` lalu Enter supaya pemasang yang menutupnya;
+   5. menanyakan email (opsional: tekan Enter untuk tanpa email). Email dipakai sebagai kontak saat meminta data ke OpenAlex, Crossref, dan Unpaywall, sehingga permintaan lebih jarang ditolak. Email ini tidak dikirim ke tempat lain. Saat pemasang dijalankan ulang, email ditanyakan lagi; kalau dikosongkan, email lama dihapus;
    6. mendaftarkan kedua server di pengaturan Claude Desktop. Pengaturan lain tetap utuh, dan file lama dicadangkan dengan nama `claude_desktop_config.json.backup-TANGGAL`.
 4. Tunggu sampai muncul tulisan hijau **SELESAI**, lalu tekan tombol apa saja untuk menutup jendela.
 
@@ -58,7 +58,9 @@ Pilihan tambahan bisa diberikan lewat Command Prompt dari folder `install`:
 pasang.bat -Email nama@contoh.com -OpenAlexKey KUNCI_OPENALEX
 ```
 
-Kunci OpenAlex gratis bisa dibuat di https://openalex.org/settings/api. Tanpa kunci, kuota harian OpenAlex dibagi dengan semua orang di jaringan internet yang sama. Dengan kunci, kuotanya milik sendiri.
+Kunci OpenAlex gratis bisa dibuat di https://openalex.org/settings/api. Tanpa kunci, kuota harian OpenAlex dibagi dengan semua orang di jaringan internet yang sama. Dengan kunci, kuotanya milik sendiri. Kunci yang sudah dipasang tetap tersimpan saat `pasang.bat` dijalankan ulang tanpa `-OpenAlexKey`.
+
+Kalau muncul tulisan kuning **PERINGATAN** di langkah terakhir, ada satu salinan file pengaturan yang tidak bisa diubah (biasanya sisa Claude Desktop versi Microsoft Store), tetapi salinan lainnya sudah diperbarui. Selama tulisan akhirnya **SELESAI**, lanjutkan ke langkah 5. Kalau server tidak muncul di langkah 5, kirim pesan peringatan itu ke pembuat atjournal.
 
 ## Langkah 5: periksa di Claude Desktop
 
