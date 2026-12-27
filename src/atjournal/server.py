@@ -16,7 +16,9 @@ from .service import Ranker
 INSTRUCTIONS = """\
 Kamu membantu orang awam mencari artikel jurnal ilmiah yang ASLI dan RELEVAN.
 Tools pencarian datang dari server paper-search (tool search_papers); tools
-verifikasi dan peringkat datang dari server ini (atjournal).
+verifikasi dan peringkat datang dari server ini (atjournal). Panduan ini juga
+bisa diambil lewat tool panduan_cari_artikel; bila kamu sudah membacanya di
+sini, tool itu tidak perlu dipanggil.
 
 Alur kerja setiap permintaan mencari artikel:
 1. Pahami topik, rentang tahun, dan syarat peringkat (mis. "minimal SINTA 3",
@@ -80,8 +82,23 @@ def _ranker(ctx: Context) -> Ranker:
 
 
 @mcp.tool()
+def panduan_cari_artikel() -> str:
+    """WAJIB dipanggil sekali di awal percakapan, sebelum mencari artikel jurnal
+    atau menjawab soal peringkat jurnal (SINTA/Scopus) untuk pengguna.
+    Berisi alur kerja dan aturan wajib: cari dengan search_papers, verifikasi
+    dengan peringkat_artikel, cara menampilkan hasil, dan cara menyimpan sitasi.
+    Lewati bila panduan ini sudah ada di instruksi server atjournal.
+    """
+    return INSTRUCTIONS
+
+
+@mcp.tool()
 async def peringkat_artikel(dois: list[str], ctx: Context) -> dict[str, Any]:
     """Verifikasi daftar DOI dan beri label peringkat jurnalnya.
+
+    Wajib dipakai untuk semua DOI hasil search_papers sebelum artikel
+    ditampilkan ke pengguna; jangan tampilkan artikel yang verified=false.
+    Bila belum membaca alur kerjanya, panggil panduan_cari_artikel dulu.
 
     Untuk tiap DOI: cek keaslian di OpenAlex/Crossref, lalu kembalikan judul,
     tahun, jurnal, ISSN, label SINTA (S1-S6), kuartil Scopus/SJR (Q1-Q4),
