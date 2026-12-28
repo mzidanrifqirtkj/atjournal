@@ -37,19 +37,20 @@ def test_dedupe_title_keeps_distinct_subtitles():
 
 
 def make_ranker(tmp_path, client):
-    settings = Settings(data_dir=tmp_path, contact_email="", openalex_api_key="")
+    settings = Settings(data_dir=tmp_path, contact_email="a@b.id", openalex_api_key="")
     return Ranker(settings, Store(tmp_path / "db.sqlite3"), client)
 
 
 @respx.mock
 async def test_search_is_cached(tmp_path):
     route = respx.get(garuda.SEARCH_URL).mock(return_value=httpx.Response(200, text=HTML))
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers={"User-Agent": "atjournal/0.1 mailto:a@b.id"}) as client:
         ranker = make_ranker(tmp_path, client)
         first = await ranker.search_garuda("stunting balita")
         second = await ranker.search_garuda("  Stunting   Balita ")
     assert route.call_count == 1
     assert route.calls[0].request.url.params["q"] == "stunting balita"
+    assert "mailto" not in route.calls[0].request.headers["user-agent"]
     assert len(first["results"]) == 2 and second["results"] == first["results"]
 
 
@@ -65,3 +66,13 @@ async def test_search_rejects_short_query(tmp_path):
     async with httpx.AsyncClient() as client:
         result = await make_ranker(tmp_path, client).search_garuda("ab")
     assert result["results"] == [] and "minimal 3" in result["error"]
+
+
+@respx.mock
+async def test_empty_page_is_not_cached(tmp_path):
+    route = respx.get(garuda.SEARCH_URL).mock(return_value=httpx.Response(200, text="<html>maintenance</html>"))
+    async with httpx.AsyncClient() as client:
+        ranker = make_ranker(tmp_path, client)
+        assert (await ranker.search_garuda("stunting balita"))["results"] == []
+        await ranker.search_garuda("stunting balita")
+    assert route.call_count == 2

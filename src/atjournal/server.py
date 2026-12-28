@@ -36,10 +36,10 @@ Alur kerja setiap permintaan mencari artikel:
    peringkat_artikel sekali (maksimal 50 DOI).
 4. Buang artikel dengan verified=false. Artikel tanpa DOI atau verified=null
    hanya boleh ditampilkan dengan label "belum terverifikasi".
-   Pengecualian: artikel dari cari_garuda yang DOI-nya verified=false memang
-   terindeks di Garuda, hanya DOI-nya tidak terdaftar. Boleh ditampilkan
-   dengan label "belum terverifikasi" memakai link Garuda (url), bukan link
-   DOI.
+   Pengecualian: artikel dari cari_garuda yang DOI-nya verified=false
+   terindeks di Garuda tetapi DOI-nya tidak terdaftar. Boleh ditampilkan
+   dengan label "belum terverifikasi" dan link Garuda (url) saja; jangan
+   sebut DOI-nya. Artikel Garuda tanpa DOI diperlakukan sama.
 5. Terapkan filter tahun dan peringkat. SINTA: S1 tertinggi, S6 terendah;
    "minimal SINTA 3" berarti S1, S2, atau S3. Scopus: Q1 tertinggi.
    sinta=null berarti tidak tercatat di OpenAlex, bukan pasti tidak

@@ -15,6 +15,9 @@ from .metadata import LookupFailed, normalize_doi
 
 BASE = "https://garuda.kemdiktisaintek.go.id"
 SEARCH_URL = f"{BASE}/documents"
+# Garuda has no polite pool, so the contact email in the shared client's
+# User-Agent is not sent there.
+HEADERS = {"User-Agent": "atjournal/0.1"}
 ABSTRACT_CHARS = 400
 
 
@@ -65,7 +68,7 @@ def parse_results(html: str) -> list[dict]:
 
 async def search(client: httpx.AsyncClient, query: str, page: int = 1) -> list[dict]:
     try:
-        resp = await client.get(SEARCH_URL, params={"select": "title", "q": query, "page": page})
+        resp = await client.get(SEARCH_URL, params={"select": "title", "q": query, "page": page}, headers=HEADERS)
     except httpx.HTTPError as exc:
         raise LookupFailed(f"Garuda: {exc.__class__.__name__}") from exc
     if resp.status_code != 200:

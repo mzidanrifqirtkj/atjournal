@@ -275,13 +275,15 @@ class Ranker:
                 results = await garuda.search(self.client, q, page)
             except md.LookupFailed as exc:
                 return {"query": q, "results": [], "error": f"Garuda tidak bisa dihubungi ({exc}). Lanjutkan dengan sumber lain."}
-            self.store.put(key, results)
+            if results:  # an empty page may be a maintenance or anti-bot page; retry next time
+                self.store.put(key, results)
         return {
             "query": q,
             "page": page,
             "results": results,
             "note": "Hasil Garuda belum diverifikasi: masukkan DOI-nya ke peringkat_artikel. "
-            'Artikel tanpa DOI hanya boleh ditampilkan dengan label "belum terverifikasi".',
+            "Artikel tanpa DOI, atau yang DOI-nya verified=false, hanya boleh ditampilkan dengan label "
+            '"belum terverifikasi" dan link Garuda (url), tanpa menyebut DOI-nya.',
         }
 
     async def check_journal(self, query: str) -> dict[str, Any]:

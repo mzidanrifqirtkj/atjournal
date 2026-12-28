@@ -61,7 +61,7 @@ pasang.bat -Email nama@contoh.com -OpenAlexKey KUNCI -SemanticScholarKey KUNCI -
 Semua kunci opsional dan gratis. Dengan kunci, kuota pencarian milik sendiri (tanpa kunci, kuota dibagi dengan semua orang di jaringan internet yang sama), sehingga pencarian lebih cepat dan lebih jarang ditolak:
 
 - `-OpenAlexKey`: buat di https://openalex.org/settings/api.
-- `-SemanticScholarKey`: minta di https://www.semanticscholar.org/product/api. Semantic Scholar lalu ikut dipakai sebagai sumber pencarian.
+- `-SemanticScholarKey`: minta di https://www.semanticscholar.org/product/api. Hanya berguna bila Claude diminta mencari di Semantic Scholar; pencarian biasa tidak memakainya.
 - `-DoajKey`: buat di https://doaj.org/apply-for-api-key/. Tanpa kunci, DOAJ dibatasi 100 permintaan per jam.
 
 Kunci yang sudah dipasang tetap tersimpan saat `pasang.bat` dijalankan ulang tanpa parameternya.
