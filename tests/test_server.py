@@ -12,7 +12,10 @@ async def test_server_exposes_tools_and_instructions(tmp_path, monkeypatch):
     async with Client(mcp) as client:
         assert client.instructions and "search_papers" in client.instructions
         tools = {t.name for t in (await client.list_tools()).tools}
-        assert tools == {"panduan_cari_artikel", "peringkat_artikel", "cek_jurnal", "simpan_sitasi"}
+        assert tools == {
+            "panduan_cari_artikel", "peringkat_artikel", "cek_jurnal", "simpan_sitasi",
+            "cari_garuda", "artikel_terkait",
+        }
 
 
 async def test_guide_tool_returns_workflow(tmp_path, monkeypatch):

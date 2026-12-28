@@ -6,6 +6,8 @@ MCP server that verifies article DOIs and labels journals with SINTA and SJR (Sc
 
 - `peringkat_artikel(dois)`: verify DOIs (OpenAlex, Crossref, doi.org) and return journal, SINTA level, Scopus quartile, open-access links.
 - `cek_jurnal(nama_atau_issn)`: SINTA and Scopus label for one journal.
+- `cari_garuda(kata_kunci, halaman?)`: search Garuda (garuda.kemdiktisaintek.go.id), the Indonesian national index, by title; results still go through `peringkat_artikel`.
+- `artikel_terkait(doi, arah?, jumlah?)`: articles citing (`mengutip`) or cited by (`referensi`) one article, from OpenAlex, already verified and labelled.
 - `simpan_sitasi(dois, nama_file?)`: write a `.ris` citation file to the Downloads folder, for import into Mendeley, Zotero or EndNote.
 - `panduan_cari_artikel()`: return the search workflow. The same text is sent as the server's MCP instructions; the tool exists because Claude Desktop may not pass those instructions to the model.
 

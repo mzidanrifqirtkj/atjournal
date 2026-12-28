@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from . import garuda
 from . import metadata as md
 from . import ris
 from .cache import Store
@@ -240,6 +241,48 @@ class Ranker:
         )
         out["notes"] = notes
         return out
+
+    async def related_articles(self, doi: str, direction: str, limit: int = 10) -> dict[str, Any]:
+        """Articles citing ("mengutip") or cited by ("referensi") one article, with labels."""
+        norm = md.normalize_doi(doi)
+        if norm is None:
+            return {"doi": doi, "results": [], "error": "Format DOI tidak valid."}
+        if direction not in ("mengutip", "referensi"):
+            return {"doi": norm, "results": [], "error": 'arah harus "mengutip" atau "referensi".'}
+        limit = max(1, min(limit, 25))
+        key = f"related:{direction}:{limit}:{norm}"
+        dois = self.store.get(key, THIRTY_DAYS)
+        if dois is None:
+            try:
+                dois = await md.openalex_related_dois(self.client, self.settings, norm, direction == "mengutip", limit)
+            except md.LookupFailed as exc:
+                return {"doi": norm, "results": [], "error": f"OpenAlex tidak bisa dihubungi ({exc}). Coba lagi nanti."}
+            if dois is None:
+                return {"doi": norm, "results": [], "error": "Artikel ini tidak ada di OpenAlex, jadi daftar sitasinya tidak tersedia."}
+            self.store.put(key, dois)
+        ranked = await self.rank_articles(dois) if dois else {"results": []}
+        return {"doi": norm, "arah": direction, **ranked}
+
+    async def search_garuda(self, query: str, page: int = 1) -> dict[str, Any]:
+        q = " ".join(query.split()).lower()
+        if len(q) < 3:
+            return {"query": query, "results": [], "error": "Kata kunci minimal 3 huruf."}
+        page = max(1, page)
+        key = f"garuda:{page}:{q}"
+        results = self.store.get(key, ONE_DAY)
+        if results is None:
+            try:
+                results = await garuda.search(self.client, q, page)
+            except md.LookupFailed as exc:
+                return {"query": q, "results": [], "error": f"Garuda tidak bisa dihubungi ({exc}). Lanjutkan dengan sumber lain."}
+            self.store.put(key, results)
+        return {
+            "query": q,
+            "page": page,
+            "results": results,
+            "note": "Hasil Garuda belum diverifikasi: masukkan DOI-nya ke peringkat_artikel. "
+            'Artikel tanpa DOI hanya boleh ditampilkan dengan label "belum terverifikasi".',
+        }
 
     async def check_journal(self, query: str) -> dict[str, Any]:
         issn = normalize_issn(query)

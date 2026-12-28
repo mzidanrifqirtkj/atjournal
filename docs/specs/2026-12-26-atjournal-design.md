@@ -128,3 +128,11 @@ Diputuskan 2026-12-26, menggantikan rencana integrasi langsung ke Zotero: satu f
 - **Impor SJR dijaga.** CSV yang tidak berisi jurnal ber-ISSN tidak lagi menghapus data lama, dan `atjournal-import-sjr` mencetak pesan GAGAL yang jelas, bukan traceback.
 - **Paket `.mcpb` tidak dipakai.** paper-search-mcp juga perlu dipasang, jadi satu script tetap lebih sederhana daripada dua paket ekstensi.
 - **Belum diuji di Windows.** Script diuji sintaksnya dengan PowerShell 7 dan dijalankan penuh di Linux dengan folder terisolasi. Bagian khusus Windows (Shell.Application untuk folder Downloads, deteksi proses Claude Desktop, path MSIX, Windows PowerShell 5.1) belum dicoba di laptop sungguhan.
+
+## Tambahan pencarian (2026-12-28)
+
+- **`cari_garuda`.** Garuda (`garuda.kemdiktisaintek.go.id`; domain lama `garuda.kemdikbud.go.id` sudah tidak aktif) tidak punya API, jadi halaman pencariannya di-parse dengan selectolax (backend lexbor; backend modest sudah dihapus di selectolax 1.0). Pencarian berdasarkan judul, 10 hasil per halaman, cache 1 hari. Uji langsung "literasi digital siswa": 10 hasil, beberapa DOI-nya tidak terdaftar di Crossref maupun doi.org. Artikel seperti itu memang ada di Garuda, jadi boleh ditampilkan sebagai "belum terverifikasi" dengan link Garuda, bukan dibuang sebagai palsu.
+- **`artikel_terkait`.** paper-search-mcp 0.1.4 (versi terbaru di PyPI) tidak punya alat sitasi, jadi dibuat di atjournal dengan filter OpenAlex `cites:` dan `cited_by:`, diurutkan berdasarkan jumlah sitasi, lalu dilewatkan ke `rank_articles`. Cache 30 hari.
+- **Google Scholar tetap tidak dipakai.** Dicek ulang: `scholar.google.com` langsung mengarahkan ke halaman CAPTCHA `google.com/sorry`, dan `search_google_scholar` mengembalikan 0 hasil. Satu-satunya jalan yang andal adalah layanan berbayar (mis. SerpApi) atau proxy, yang melanggar syarat tanpa biaya.
+- **Kunci API paper-search.** Pemasang menerima `-SemanticScholarKey` dan `-DoajKey`.
+- **Uji headless.** Permintaan "5 artikel literasi digital siswa SMA minimal SINTA 3, lalu 3 artikel yang mengutip nomor 1": Claude memanggil `cari_garuda` dua kali dan `artikel_terkait` sekali. Semua 8 DOI yang ditampilkan berasal dari hasil tool, dan semuanya SINTA 2–3.

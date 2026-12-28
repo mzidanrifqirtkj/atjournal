@@ -141,3 +141,29 @@ async def openalex_source_search(
         _openalex_params(settings, search=name, select=SOURCE_FIELDS, **{"per-page": limit}),
     )
     return (data or {}).get("results", [])
+
+
+async def openalex_related_dois(
+    client: httpx.AsyncClient, settings: Settings, doi: str, cites: bool, limit: int
+) -> list[str] | None:
+    """DOIs of works that cite the given work (cites=True) or that it cites, most cited first.
+
+    None when the DOI is not in OpenAlex.
+    """
+    work = await _get(client, f"{OPENALEX}/works/doi:{quote(doi, safe='/')}", _openalex_params(settings, select="id"))
+    if not work or not work.get("id"):
+        return None
+    work_id = work["id"].rsplit("/", 1)[-1]
+    data = await _get(
+        client,
+        f"{OPENALEX}/works",
+        _openalex_params(
+            settings,
+            filter=f"{'cites' if cites else 'cited_by'}:{work_id}",
+            sort="cited_by_count:desc",
+            select="doi",
+            **{"per-page": limit},
+        ),
+    )
+    dois = (normalize_doi(w.get("doi") or "") for w in (data or {}).get("results", []))
+    return [d for d in dois if d]
