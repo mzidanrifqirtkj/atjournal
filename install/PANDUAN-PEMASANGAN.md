@@ -55,10 +55,16 @@ Kalau muncul tulisan merah **GAGAL**, foto layarnya dan kirim ke pembuat atjourn
 Pilihan tambahan bisa diberikan lewat Command Prompt dari folder `install`:
 
 ```
-pasang.bat -Email nama@contoh.com -OpenAlexKey KUNCI_OPENALEX
+pasang.bat -Email nama@contoh.com -OpenAlexKey KUNCI -SemanticScholarKey KUNCI -DoajKey KUNCI
 ```
 
-Kunci OpenAlex gratis bisa dibuat di https://openalex.org/settings/api. Tanpa kunci, kuota harian OpenAlex dibagi dengan semua orang di jaringan internet yang sama. Dengan kunci, kuotanya milik sendiri. Kunci yang sudah dipasang tetap tersimpan saat `pasang.bat` dijalankan ulang tanpa `-OpenAlexKey`.
+Semua kunci opsional dan gratis. Dengan kunci, kuota pencarian milik sendiri (tanpa kunci, kuota dibagi dengan semua orang di jaringan internet yang sama), sehingga pencarian lebih cepat dan lebih jarang ditolak:
+
+- `-OpenAlexKey`: buat di https://openalex.org/settings/api.
+- `-SemanticScholarKey`: minta di https://www.semanticscholar.org/product/api. Hanya berguna bila Claude diminta mencari di Semantic Scholar; pencarian biasa tidak memakainya.
+- `-DoajKey`: buat di https://doaj.org/apply-for-api-key/. Tanpa kunci, DOAJ dibatasi 100 permintaan per jam.
+
+Kunci yang sudah dipasang tetap tersimpan saat `pasang.bat` dijalankan ulang tanpa parameternya.
 
 Kalau muncul tulisan kuning **PERINGATAN** di langkah terakhir, ada satu salinan file pengaturan yang tidak bisa diubah (biasanya sisa Claude Desktop versi Microsoft Store), tetapi salinan lainnya sudah diperbarui. Selama tulisan akhirnya **SELESAI**, lanjutkan ke langkah 5. Kalau server tidak muncul di langkah 5, kirim pesan peringatan itu ke pembuat atjournal.
 

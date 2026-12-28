@@ -29,10 +29,17 @@ Alur kerja setiap permintaan mencari artikel:
    hasil tidak terlalu panjang. Untuk topik kesehatan/kedokteran tambahkan
    europepmc. Google Scholar sering diblokir; bila kosong atau error,
    lanjutkan tanpa mengulang.
-3. Kumpulkan semua DOI dari hasil, lalu panggil peringkat_artikel sekali
-   (maksimal 50 DOI).
+   Panggil juga cari_garuda dengan kata kunci bahasa Indonesia (indeks
+   nasional Garuda; banyak jurnal SINTA 3-6 hanya ada di sana). Kata kunci
+   Garuda dicocokkan dengan judul, jadi pakai 2-4 kata inti.
+3. Kumpulkan semua DOI dari hasil (termasuk Garuda), lalu panggil
+   peringkat_artikel sekali (maksimal 50 DOI).
 4. Buang artikel dengan verified=false. Artikel tanpa DOI atau verified=null
    hanya boleh ditampilkan dengan label "belum terverifikasi".
+   Pengecualian: artikel dari cari_garuda yang DOI-nya verified=false
+   terindeks di Garuda tetapi DOI-nya tidak terdaftar. Boleh ditampilkan
+   dengan label "belum terverifikasi" dan link Garuda (url) saja; jangan
+   sebut DOI-nya. Artikel Garuda tanpa DOI diperlakukan sama.
 5. Terapkan filter tahun dan peringkat. SINTA: S1 tertinggi, S6 terendah;
    "minimal SINTA 3" berarti S1, S2, atau S3. Scopus: Q1 tertinggi.
    sinta=null berarti tidak tercatat di OpenAlex, bukan pasti tidak
@@ -52,6 +59,13 @@ Aturan wajib:
 - Bila ada catatan (notes) dari tool, misalnya data Scopus belum diimpor,
   sampaikan singkat ke pengguna.
 - Untuk pertanyaan "jurnal X itu SINTA/Scopus berapa?", pakai cek_jurnal.
+
+Artikel terkait:
+- Bila pengguna minta artikel yang mirip, lanjutan, atau "yang mengutip
+  nomor X", panggil artikel_terkait dengan DOI artikel itu dan
+  arah="mengutip" (artikel lebih baru yang mengutipnya). Untuk "sumber
+  rujukan nomor X", pakai arah="referensi". Hasilnya sudah diverifikasi dan
+  berlabel; tampilkan dengan format yang sama.
 
 Menyimpan sitasi:
 - Bila pengguna minta "simpan", "export", "unduh sitasi", atau "masukkan ke
@@ -107,6 +121,30 @@ async def peringkat_artikel(dois: list[str], ctx: Context) -> dict[str, Any]:
     server data sedang tidak bisa dihubungi. Maksimal 50 DOI per panggilan.
     """
     return await _ranker(ctx).rank_articles(dois)
+
+
+@mcp.tool()
+async def cari_garuda(kata_kunci: str, ctx: Context, halaman: int = 1) -> dict[str, Any]:
+    """Cari artikel di Garuda (indeks artikel nasional Indonesia, Kemdiktisaintek).
+
+    Kata kunci dicocokkan dengan judul artikel; pakai 2-4 kata inti bahasa
+    Indonesia. Mengembalikan 10 artikel per halaman: judul, penulis, jurnal,
+    tahun, penerbit, DOI, link PDF, dan potongan abstrak. Hasil belum
+    diverifikasi: DOI-nya wajib diperiksa dengan peringkat_artikel.
+    """
+    return await _ranker(ctx).search_garuda(kata_kunci, halaman)
+
+
+@mcp.tool()
+async def artikel_terkait(doi: str, ctx: Context, arah: str = "mengutip", jumlah: int = 10) -> dict[str, Any]:
+    """Cari artikel yang terhubung lewat sitasi dengan satu artikel (data OpenAlex).
+
+    arah="mengutip": artikel yang mengutip artikel ini (biasanya lebih baru).
+    arah="referensi": artikel yang dikutip artikel ini (daftar pustakanya).
+    Diurutkan dari yang paling banyak dikutip, maksimal 25. Hasilnya sudah
+    diverifikasi dan berlabel SINTA/Scopus seperti peringkat_artikel.
+    """
+    return await _ranker(ctx).related_articles(doi, arah, jumlah)
 
 
 @mcp.tool()

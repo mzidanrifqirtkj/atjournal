@@ -3,7 +3,7 @@
 Claude di laptop ini sudah dibekali dua alat:
 
 - **paper-search**: mencari artikel di banyak sumber jurnal nasional dan internasional.
-- **atjournal**: memeriksa bahwa artikelnya benar-benar ada, lalu memberi label peringkat jurnal (SINTA dan Scopus).
+- **atjournal**: mencari juga di Garuda (indeks jurnal nasional), memeriksa bahwa artikelnya benar-benar ada, memberi label peringkat jurnal (SINTA dan Scopus), dan mencari artikel yang saling mengutip.
 
 Kamu cukup mengetik permintaan biasa. Tidak perlu tahu cara kerja alatnya.
 
@@ -36,6 +36,14 @@ jurnal "Gizi Indonesia" itu SINTA berapa?
 
 ```
 ringkas artikel nomor 2 dalam 5 poin
+```
+
+```
+carikan artikel lain yang mengutip artikel nomor 1
+```
+
+```
+apa saja sumber rujukan artikel nomor 3?
 ```
 
 Pertama kali Claude memakai alat, akan muncul permintaan izin. Pilih izinkan selalu (**Always allow**).
@@ -116,6 +124,8 @@ Gaya sitasi (APA, IEEE, dan lainnya) bisa dipilih di Mendeley Cite atau Zotero.
 ## Tips
 
 - Kalau hasilnya sedikit, coba kata kunci yang lebih umum, atau hapus syarat tahun dan peringkat.
+- Sudah menemukan satu artikel yang sangat cocok? Minta "artikel yang mengutip nomor X". Hasilnya biasanya lebih nyambung daripada mencari dengan kata kunci baru.
+- Google Scholar tidak bisa dipakai karena Google memblokir pencarian otomatis. Sebagai gantinya Claude mencari di OpenAlex, Crossref, DOAJ, dan Garuda, yang isinya sebagian besar sama.
 - Kalau topiknya sangat lokal, minta "artikel bahasa Indonesia". Kalau butuh referensi internasional, minta "bahasa Inggris" atau "Scopus".
 - Selalu buka link artikel dan baca abstraknya sebelum dipakai. Claude membantu mencari, tetapi kamu yang memutuskan artikel mana yang tepat.
 - Label SINTA bisa tertinggal dari status terbaru. Untuk keperluan penting seperti skripsi atau pengajuan artikel, cek ulang di https://sinta.kemdiktisaintek.go.id.
