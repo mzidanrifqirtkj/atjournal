@@ -61,6 +61,8 @@ def build_servers(
     openalex_key: str | None,
     data_dir: Path,
     export_dir: Path,
+    semantic_key: str | None = None,
+    doaj_key: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The two mcpServers entries, with absolute program paths.
 
@@ -68,7 +70,7 @@ def build_servers(
     atjournal server needs is passed explicitly instead of relying on
     %LOCALAPPDATA% or %USERPROFILE% being set.
 
-    email and openalex_key: None keeps whatever the existing config has, an
+    email and the keys: None keeps whatever the existing config has, an
     empty string removes it, anything else sets it. In the returned env a value
     of None marks a variable to remove; merge_config drops those.
     """
@@ -92,8 +94,13 @@ def build_servers(
     if email is not None:
         paper_env["UNPAYWALL_EMAIL"] = email or None
         atjournal_env["CONTACT_EMAIL"] = email or None
-    if openalex_key is not None:
-        atjournal_env["OPENALEX_API_KEY"] = openalex_key.strip() or None
+    for env, name, value in (
+        (atjournal_env, "OPENALEX_API_KEY", openalex_key),
+        (paper_env, "SEMANTIC_SCHOLAR_API_KEY", semantic_key),
+        (paper_env, "DOAJ_API_KEY", doaj_key),
+    ):
+        if value is not None:
+            env[name] = value.strip() or None
     return {
         "paper-search": {"command": commands["paper-search"], "args": [], "env": paper_env},
         "atjournal": {"command": commands["atjournal"], "args": [], "env": atjournal_env},
@@ -165,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
         "--openalex-key",
         help="kunci API OpenAlex; --openalex-key= menghapusnya, tanpa opsi ini nilai lama dipakai",
     )
+    parser.add_argument("--semantic-key", help="kunci API Semantic Scholar untuk paper-search; aturannya sama")
+    parser.add_argument("--doaj-key", help="kunci API DOAJ untuk paper-search; aturannya sama")
     parser.add_argument("--export-dir", type=Path, help="folder tujuan file sitasi .ris (bawaan: Downloads)")
     parser.add_argument("--config", type=Path, action="append", help="file pengaturan tujuan (bisa diulang)")
     args = parser.parse_args(argv)
@@ -175,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
             args.bin_dir,
             email=args.email,
             openalex_key=args.openalex_key,
+            semantic_key=args.semantic_key,
+            doaj_key=args.doaj_key,
             data_dir=settings.data_dir,
             export_dir=args.export_dir or settings.export_dir,
         )

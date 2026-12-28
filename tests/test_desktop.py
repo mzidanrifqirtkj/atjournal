@@ -213,3 +213,13 @@ def test_main_parses_blank_email_flag(tmp_path):
     # PowerShell 5.1 drops empty native arguments, so the installer passes --email=
     assert desktop.main(["--bin-dir", str(make_bin(tmp_path)), "--email=", "--config", str(path)]) == 0
     assert "CONTACT_EMAIL" not in json.loads(path.read_text())["mcpServers"]["atjournal"]["env"]
+
+
+def test_paper_search_keys_follow_the_same_rules(tmp_path):
+    bin_dir = make_bin(tmp_path)
+    first = desktop.merge_config(None, servers(bin_dir, semantic_key="S2", doaj_key="DJ"))
+    assert first["mcpServers"]["paper-search"]["env"]["SEMANTIC_SCHOLAR_API_KEY"] == "S2"
+    assert first["mcpServers"]["paper-search"]["env"]["DOAJ_API_KEY"] == "DJ"
+    merged = desktop.merge_config(json.dumps(first), servers(bin_dir, doaj_key=""))
+    assert merged["mcpServers"]["paper-search"]["env"]["SEMANTIC_SCHOLAR_API_KEY"] == "S2"
+    assert "DOAJ_API_KEY" not in merged["mcpServers"]["paper-search"]["env"]

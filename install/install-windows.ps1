@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Run it by double-clicking install\pasang.bat, or from PowerShell:
-    powershell -ExecutionPolicy Bypass -File install\install-windows.ps1 [-Email you@example.com] [-OpenAlexKey KEY] [-SjrCsv path\to\scimagojr.csv]
+    powershell -ExecutionPolicy Bypass -File install\install-windows.ps1 [-Email you@example.com] [-OpenAlexKey KEY] [-SemanticScholarKey KEY] [-DoajKey KEY] [-SjrCsv path\to\scimagojr.csv]
 
   Steps: install uv (if missing), install paper-search-mcp and atjournal as uv
   tools, import the SCImago (Scopus) CSV, then register both MCP servers in
@@ -17,6 +17,8 @@
 param(
     [string]$Email = "",
     [string]$OpenAlexKey = "",
+    [string]$SemanticScholarKey = "",
+    [string]$DoajKey = "",
     [string]$SjrCsv = ""
 )
 
@@ -126,9 +128,11 @@ try { $Downloads = (New-Object -ComObject Shell.Application).NameSpace("shell:Do
 if (-not $Downloads) { $Downloads = Join-Path $env:USERPROFILE "Downloads" }
 
 # "--name=value" keeps an empty value: Windows PowerShell 5.1 drops empty native arguments.
-# An empty email removes the old one. The OpenAlex key is only changed when -OpenAlexKey is given.
+# An empty email removes the old one. Each API key is only changed when its parameter is given.
 $setupArgs = @("--bin-dir", $BinDir, "--export-dir", $Downloads, "--email=$($Email.Trim())")
 if ($PSBoundParameters.ContainsKey("OpenAlexKey")) { $setupArgs += "--openalex-key=$($OpenAlexKey.Trim())" }
+if ($PSBoundParameters.ContainsKey("SemanticScholarKey")) { $setupArgs += "--semantic-key=$($SemanticScholarKey.Trim())" }
+if ($PSBoundParameters.ContainsKey("DoajKey")) { $setupArgs += "--doaj-key=$($DoajKey.Trim())" }
 & (Join-Path $BinDir "atjournal-setup-desktop.exe") @setupArgs
 if ($LASTEXITCODE -ne 0) { Stop-WithError "Pengaturan Claude Desktop tidak bisa diubah." }
 
